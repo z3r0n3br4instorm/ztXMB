@@ -26,6 +26,8 @@ char **desktop_exec_argv(const DesktopApp *a, const char *file);
 /* Starts a program in its own session, detached from the shell. Shows a
  * message and returns false when it cannot be started. */
 bool launch_argv(const char *const *argv, const char *cwd, const char *name);
+/* Launches a desktop application (including wrapping Terminal=true apps). */
+void apps_launch(const DesktopApp *a);
 /* argv of a configurable opener ("mpv --foo") with file appended. */
 void open_with(const char *config_key, const char *def, const char *file, const char *name);
 #endif

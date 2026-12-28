@@ -45,6 +45,9 @@ void progress_update(float part, const char *status);
 typedef void (*TextDone)(const char *text, const char *arg);
 void text_show(const char *title, const char *initial, TextDone done, const char *arg);
 void address_show(const char *title, const char *initial, TextDone done, const char *arg); /* of a server */
+void search_show(void); /* Start-menu style app search with auto-toggling PS3 OSK */
+void search_move(int dir); /* Move selection in search results (dir = -1 up, +1 down) */
+void search_launch(void); /* Launch the highlighted app in search results */
 /* For the text page just opened: dots instead of letters; what circle does. */
 void text_secret(void);
 void text_back(void (*back)(void));

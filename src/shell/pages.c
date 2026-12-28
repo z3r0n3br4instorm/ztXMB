@@ -1,3 +1,4 @@
+#include "apps.h"
 #include "audio.h"
 #include "pages_state.h"
 #include "setup.h"
@@ -38,6 +39,10 @@ static void begin(PageKind kind, const char *title, const char *arg)
     page.open = false;
     page.cancel = page.back = NULL;
     page.secret = false;
+    page.search = false;
+    page.search_sel = 0;
+    if (page.search_hits)
+        g_ptr_array_set_size(page.search_hits, 0);
     page.deaf_until = 0;
 }
 
@@ -317,6 +322,77 @@ void text_show(const char *title, const char *initial, TextDone done, const char
     show();
 }
 
+static void search_refresh(void)
+{
+    if (!page.search_hits)
+        page.search_hits = g_ptr_array_new();
+    g_ptr_array_set_size(page.search_hits, 0);
+    const GPtrArray *all = apps_all();
+    if (!all)
+        return;
+    char *q = g_utf8_strdown(page.text->str ? page.text->str : "", -1);
+    g_strstrip(q);
+    for (unsigned i = 0; i < all->len && page.search_hits->len < 8; i++) {
+        DesktopApp *a = all->pdata[i];
+        if (!a || !a->name)
+            continue;
+        if (!*q) {
+            g_ptr_array_add(page.search_hits, a);
+            continue;
+        }
+        char *n = g_utf8_strdown(a->name, -1);
+        char *c = a->comment ? g_utf8_strdown(a->comment, -1) : NULL;
+        bool match = strstr(n, q) != NULL || (c && strstr(c, q) != NULL);
+        g_free(n);
+        g_free(c);
+        if (match)
+            g_ptr_array_add(page.search_hits, a);
+    }
+    g_free(q);
+    if (page.search_sel >= (int)page.search_hits->len)
+        page.search_sel = 0;
+}
+
+static void search_launch_sel(void)
+{
+    if (!page.search_hits || page.search_hits->len == 0)
+        return;
+    int idx = CLAMP(page.search_sel, 0, (int)page.search_hits->len - 1);
+    DesktopApp *a = page.search_hits->pdata[idx];
+    page_close();
+    if (a)
+        apps_launch(a);
+}
+
+void search_show(void)
+{
+    text_show("Search Apps", "", NULL, NULL);
+    page.search = true;
+    page.search_sel = 0;
+    search_refresh();
+}
+
+void search_move(int dir)
+{
+    if (!page.open || page.kind != PAGE_TEXT || !page.search ||
+        !page.search_hits || page.search_hits->len == 0)
+        return;
+    int n = (int)page.search_hits->len;
+    int step = dir < 0 ? n - 1 : 1;
+    page.search_sel = (page.search_sel + step) % n;
+    audio_play(SND_CURSOR);
+    if (app.wake)
+        app.wake();
+}
+
+void search_launch(void)
+{
+    if (!page.open || page.kind != PAGE_TEXT || !page.search)
+        return;
+    audio_play(SND_DECIDE);
+    search_launch_sel();
+}
+
 void address_show(const char *title, const char *initial, TextDone done, const char *arg)
 {
     text_show(title, initial, done, arg);
@@ -370,7 +446,9 @@ void page_type(EditKey k, const char *s)
         break;
     case EDIT_OK:
         audio_play(SND_DECIDE);
-        if (page.text->len)
+        if (page.search) {
+            search_launch_sel();
+        } else if (page.text->len)
             text_ok();
         else if (page.secret)
             dialog_message(NULL, "No password has been entered.");
@@ -385,6 +463,9 @@ void page_type(EditKey k, const char *s)
             page.back();
         break;
     }
+    if (page.search && page.open &&
+        (k == EDIT_TEXT || k == EDIT_BACKSPACE || k == EDIT_DELETE))
+        search_refresh();
 }
 
 static void press_key(void)
@@ -441,6 +522,13 @@ void page_button(Button b, bool repeat)
         return;
     int step = repeat ? held / 10 + 1 : 1;
     held = repeat && (b == B_UP || b == B_DOWN) ? held + step : 0;
+    if (page.kind == PAGE_TEXT && page.search && app.hints == HINT_KEYS &&
+        (b == B_UP || b == B_DOWN) && page.search_hits && page.search_hits->len > 0) {
+        int n = (int)page.search_hits->len;
+        page.search_sel = (page.search_sel + (b == B_UP ? n - 1 : 1)) % n;
+        audio_play(SND_CURSOR);
+        return;
+    }
     if (page.kind == PAGE_SELECT) {
         select_button(b, step);
     } else if (page.kind == PAGE_CHOICE) {
@@ -468,6 +556,12 @@ void page_click(int kind, int index)
     } else if (kind == HIT_BUTTON && page.kind == PAGE_SELECT) {
         page.button = index;
         page.moved = app.now;
+    } else if (kind == HIT_ROW && page.kind == PAGE_TEXT && page.search &&
+               page.search_hits && index >= 0 && index < (int)page.search_hits->len) {
+        page.search_sel = index;
+        audio_play(SND_DECIDE);
+        search_launch_sel();
+        return;
     } else if (kind == HIT_KEY && page.kind == PAGE_TEXT) {
         page.row = index / (KEY_COLS + 1);
         if (page.row < KEY_ROWS)

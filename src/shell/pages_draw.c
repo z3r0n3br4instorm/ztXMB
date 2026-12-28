@@ -1,4 +1,5 @@
 /* Drawing of the pages in pages.h, in 1080p pixels like everything else. */
+#include "apps.h"
 #include "pages_state.h"
 #include "text.h"
 #include "ui_draw.h"
@@ -235,14 +236,57 @@ static void draw_key(int row, int col, const char *text, float px, float x, floa
     draw_hit(HIT_KEY, KEY_INDEX(row, col), x, y, w, h);
 }
 
+static void draw_search_results(float x, float y, float w, float a)
+{
+    if (!page.search || !page.search_hits || page.search_hits->len == 0)
+        return;
+    float row_h = S(48);
+    int total = (int)page.search_hits->len;
+    int n = MIN(total, 6);
+    int start = 0;
+    if (page.search_sel >= n)
+        start = page.search_sel - n + 1;
+    if (start + n > total)
+        start = MAX(0, total - n);
+    float total_h = n * row_h + S(8);
+    gfx_rect(roundf(x), roundf(y), roundf(w), roundf(total_h), (Color){0.08f, 0.09f, 0.11f, 0.88f * a});
+    gfx_rect(roundf(x), roundf(y + total_h - 1), roundf(w), 1, WHITE(0.25f * a));
+    for (int i = 0; i < n; i++) {
+        int idx = start + i;
+        DesktopApp *da = page.search_hits->pdata[idx];
+        float ry = y + S(4) + i * row_h;
+        bool on = (idx == page.search_sel);
+        if (on)
+            gfx_rect(roundf(x + S(8)), roundf(ry + S(2)), roundf(w - S(16)), roundf(row_h - S(4)),
+                     WHITE(0.24f * a));
+        float icon_sz = S(30);
+        if (da->icon && *da->icon) {
+            IconRef ref = {IMG_THEME, da->icon, "app", false};
+            image_draw(&ref, x + S(32), ry + row_h * 0.5f, icon_sz, WHITE(a), 0);
+        } else {
+            image_draw_builtin("app", x + S(32), ry + row_h * 0.5f, icon_sz, WHITE(a), 0);
+        }
+        text_draw(da->name, PX(PX_DIALOG), x + S(58), ry + row_h * 0.5f, w - S(80), ALIGN_LEFT,
+                  WHITE(on ? a : 0.78f * a));
+        draw_hit(HIT_ROW, idx, x, ry, w, row_h);
+    }
+}
+
 static void draw_text_entry(float a)
 {
+    bool show_osk = (app.hints != HINT_KEYS);
     gfx_rect(-view.ox, -view.oy, view.w + 2 * view.ox, view.h + 2 * view.oy, BLACK(M.OSK_VEIL * a));
     const float h[5] = {PX(OSK_HEAD_H), PX(OSK_INPUT_H), PX(OSK_KEYS_H), PX(OSK_SPACE_H), PX(OSK_FOOT_H)};
-    float y[5], at = view.h / 2 + S(M.OSK_TOP - 540);
-    for (int i = 0; i < 5; at += h[i++]) {
+    float y[5] = {0};
+    float at = show_osk ? (view.h / 2 + S(M.OSK_TOP - 540)) : (view.h * 0.22f);
+    for (int i = 0; i < 5; i++) {
+        if (!show_osk && (i == 2 || i == 3)) {
+            y[i] = at;
+            continue;
+        }
         y[i] = at;
         draw_band(i, at, h[i], a);
+        at += h[i];
     }
     float x = X(960 - M.OSK_W / 2), left = x + PX(OSK_LEFT);
     const Tex *pencil = asset_tex("icons/osk_plugin.osk_icon.png");
@@ -251,23 +295,26 @@ static void draw_text_entry(float a)
     text_draw(page.title, PX(PX_DIALOG), x + S(44), y[0] + h[0] / 2, PX(OSK_W) - S(80), ALIGN_LEFT, WHITE(a));
     draw_input(x + S(20), y[1] + h[1] / 2, PX(OSK_W) - S(50), a);
 
-    float side = PX(OSK_SIDE_W), w = (PX(OSK_W) - PX(OSK_LEFT) - PX(OSK_RIGHT) - side) / KEY_COLS, k = h[2] / KEY_ROWS;
-    for (int r = 0; r < KEY_ROWS; r++) {
-        for (int c = 0; c < KEY_COLS; c++) {
-            char label[8];
-            key_label(r, c, label);
-            draw_key(r, c, label, PX(PX_ITEM), left + c * w, y[2] + r * k, w, k, false, a);
+    if (show_osk) {
+        float side = PX(OSK_SIDE_W), w = (PX(OSK_W) - PX(OSK_LEFT) - PX(OSK_RIGHT) - side) / KEY_COLS, k = h[2] / KEY_ROWS;
+        for (int r = 0; r < KEY_ROWS; r++) {
+            for (int c = 0; c < KEY_COLS; c++) {
+                char label[8];
+                key_label(r, c, label);
+                draw_key(r, c, label, PX(PX_ITEM), left + c * w, y[2] + r * k, w, k, false, a);
+            }
+            draw_key(r, KEY_COLS, key_name(r), PX(PX_DIALOG), left + KEY_COLS * w, y[2] + r * k, side, k,
+                     r == KEY_SHIFT && page.shift, a);
         }
-        draw_key(r, KEY_COLS, key_name(r), PX(PX_DIALOG), left + KEY_COLS * w, y[2] + r * k, side, k,
-                 r == KEY_SHIFT && page.shift, a);
-    }
-    draw_key(KEY_ROWS, 0, "Space", PX(PX_VALUE), left, y[3], KEY_COLS * w + side, h[3], false, a);
-
-    if (app.hints != HINT_KEYS) {
+        draw_key(KEY_ROWS, 0, "Space", PX(PX_VALUE), left, y[3], KEY_COLS * w + side, h[3], false, a);
         draw_hint(133, B_SQUARE, "Delete", a);
         draw_hint(1700, B_TRIANGLE, "Space", a);
     }
-    draw_hint(M.HINT_X1, B_CROSS, enter_text(), a);
+
+    if (page.search)
+        draw_search_results(x + PX(OSK_LEFT), at + S(4), PX(OSK_W) - PX(OSK_LEFT) - PX(OSK_RIGHT), a);
+
+    draw_hint(M.HINT_X1, B_CROSS, page.search ? "Launch" : enter_text(), a);
     draw_hint(M.HINT_X2, B_CIRCLE, back_text(), a);
 }
 

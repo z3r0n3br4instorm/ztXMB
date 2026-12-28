@@ -1,6 +1,7 @@
 #include "gamepad.h"
 #include "app.h"
 #include "metrics.h"
+#include "pages.h"
 #include "scene.h"
 #include "ui.h"
 #include <errno.h>
@@ -22,7 +23,9 @@ typedef struct {
     unsigned short cross, circle, triangle, square;  /* button codes */
     HintStyle hints;
     struct { int mid, half; } axis[2];       /* left stick */
+    struct { int mid, half; } raxis;         /* right stick Y */
     int stick[2], hat[2];                    /* -1, 0, 1 */
+    int rstick;                              /* -1, 0, 1 */
     bool dpad[4];
     bool grabbed;
 } Pad;
@@ -30,8 +33,9 @@ typedef struct {
 static GPtrArray *pads;
 static bool active, want_grab;
 static int watch_fd = -1;
-static unsigned watch_source, repeat_timer;
+static unsigned watch_source, repeat_timer, rrepeat_timer;
 static Button held;
+static int rheld;
 
 /* ---- movement with auto-repeat ---- */
 
@@ -53,10 +57,14 @@ static Button direction(void)
         const Pad *p = pads->pdata[i];
         int x = p->hat[0] ? p->hat[0] : p->dpad[3] - p->dpad[2] ? p->dpad[3] - p->dpad[2] : p->stick[0];
         int y = p->hat[1] ? p->hat[1] : p->dpad[1] - p->dpad[0] ? p->dpad[1] - p->dpad[0] : p->stick[1];
-        if (y)
+        if (y) {
+            app.hints = p->hints;
             return y < 0 ? B_UP : B_DOWN;
-        if (x)
+        }
+        if (x) {
+            app.hints = p->hints;
             return x < 0 ? B_LEFT : B_RIGHT;
+        }
     }
     return B_NONE;
 }
@@ -102,11 +110,64 @@ static void set_stick(Pad *p, int a, int value)
         p->stick[a] = 0;
 }
 
+static gboolean rrepeat(void *unused)
+{
+    (void)unused;
+    if (!active || !rheld) {
+        rrepeat_timer = 0;
+        return G_SOURCE_REMOVE;
+    }
+    search_move(rheld);
+    rrepeat_timer = g_timeout_add(ui_repeat_ms(), rrepeat, NULL);
+    return G_SOURCE_REMOVE;
+}
+
+static void update_rstick(void)
+{
+    int dir = 0;
+    if (active) {
+        for (unsigned i = 0; i < pads->len; i++) {
+            const Pad *p = pads->pdata[i];
+            if (p->rstick) {
+                app.hints = p->hints;
+                dir = p->rstick;
+                break;
+            }
+        }
+    }
+    if (dir == rheld)
+        return;
+    rheld = dir;
+    if (rrepeat_timer)
+        g_source_remove(rrepeat_timer);
+    rrepeat_timer = 0;
+    if (dir) {
+        search_move(dir);
+        rrepeat_timer = g_timeout_add((unsigned)M.KEY_DELAY_MS, rrepeat, NULL);
+    }
+}
+
+static void set_rstick(Pad *p, int value)
+{
+    if (!p->raxis.half)
+        return;
+    float v = (float)(value - p->raxis.mid) / p->raxis.half;
+    if (v > 0.55f)
+        p->rstick = 1;
+    else if (v < -0.55f)
+        p->rstick = -1;
+    else if (v < 0.35f && v > -0.35f)
+        p->rstick = 0;
+    update_rstick();
+}
+
 static void pad_event(Pad *p, const struct input_event *e)
 {
     if (e->type == EV_ABS) {
         if (e->code == ABS_X || e->code == ABS_Y)
             set_stick(p, e->code == ABS_Y, e->value);
+        else if (e->code == ABS_RY)
+            set_rstick(p, e->value);
         else if (e->code == ABS_HAT0X || e->code == ABS_HAT0Y)
             p->hat[e->code == ABS_HAT0Y] = (e->value > 0) - (e->value < 0);
         return;
@@ -132,6 +193,21 @@ static void pad_event(Pad *p, const struct input_event *e)
         scene_button(B_PAGE_UP, false);
     else if (e->code == BTN_TR)
         scene_button(B_PAGE_DOWN, false);
+    else if (e->code == BTN_THUMBR) {
+        if (page_wants_text()) {
+            search_launch();
+            if (app.wake)
+                app.wake();
+        }
+    }
+    else if (e->code == BTN_THUMBL) {
+        if (page_wants_text())
+            page_close();
+        else
+            search_show();
+        if (app.wake)
+            app.wake();
+    }
     else if (e->code == BTN_MODE && p->grabbed)
         app_menu_toggle(); /* the compositor cannot see a grabbed pad */
 }
@@ -201,6 +277,13 @@ static void pad_open(const char *name)
         if (HAS(abs, ABS_X + a) && ioctl(fd, EVIOCGABS(ABS_X + a), &ai) == 0 && ai.maximum > ai.minimum) {
             p->axis[a].mid = (int)(((long)ai.maximum + ai.minimum) / 2);
             p->axis[a].half = (int)(((long)ai.maximum - ai.minimum) / 2);
+        }
+    }
+    {
+        struct input_absinfo ai;
+        if (HAS(abs, ABS_RY) && ioctl(fd, EVIOCGABS(ABS_RY), &ai) == 0 && ai.maximum > ai.minimum) {
+            p->raxis.mid = (int)(((long)ai.maximum + ai.minimum) / 2);
+            p->raxis.half = (int)(((long)ai.maximum - ai.minimum) / 2);
         }
     }
     p->source = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, pad_read, p);

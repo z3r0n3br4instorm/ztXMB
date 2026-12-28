@@ -3,6 +3,7 @@
 #include "boot.h"
 #include "gamepad.h"
 #include "notify.h"
+#include "pages.h"
 #include "scene.h"
 #include "ui_state.h"
 #include "util.h"
@@ -414,8 +415,21 @@ static Button button_of(xkb_keysym_t k)
 static bool key_send(uint32_t key, bool repeat)
 {
     xkb_keysym_t k = xkb_state_key_get_one_sym(C.state, key + 8);
+    if (app.hints != HINT_KEYS) {
+        app.hints = HINT_KEYS; /* physical keyboard touched: auto-hide OSK */
+        wake_soon();
+    }
     Button b = button_of(k);
     if (!scene_typing()) {
+        if (!repeat && (k == XKB_KEY_slash || k == XKB_KEY_XF86Search ||
+                        ((xkb_state_mod_name_is_active(C.state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) &&
+                         (k == XKB_KEY_f || k == XKB_KEY_F || k == XKB_KEY_k || k == XKB_KEY_K)))) {
+            if (app.mode != MODE_HIDDEN) {
+                search_show();
+                wake_soon();
+                return true;
+            }
+        }
         if (b != B_NONE)
             scene_button(b, repeat);
         return b != B_NONE;

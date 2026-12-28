@@ -264,6 +264,12 @@ static void start_app(const DesktopApp *a)
     g_strfreev(argv);
 }
 
+void apps_launch(const DesktopApp *a)
+{
+    if (a)
+        start_app(a);
+}
+
 /* ---- scanning (worker thread) ----------------------------------------- */
 
 static void app_free(void *p)

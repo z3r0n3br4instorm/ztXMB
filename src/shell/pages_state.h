@@ -41,6 +41,9 @@ typedef struct {
     int shift;              /* 1: for one letter, 2: until it is pressed again */
     bool address;           /* a web address: its signs are among the letters */
     bool secret;
+    bool search;            /* app search bar with live filtered results */
+    GPtrArray *search_hits; /* DesktopApp* pointers (borrowed from apps_all()) */
+    int search_sel;
     TextDone text_done;
 } Page;
 
