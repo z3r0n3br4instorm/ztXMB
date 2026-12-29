@@ -54,7 +54,7 @@ packages() {
             libxcb-render-util0-dev libxcb-res0-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
             libexpat1-dev libffi-dev libxml2-dev libglib2.0-dev libpango1.0-dev libcairo2-dev librsvg2-dev libjpeg-dev \
             libfreetype-dev libfontconfig-dev libpipewire-0.3-dev libsystemd-dev qt6-base-dev \
-            python3 python3-pil udisks2 brightnessctl pipewire wireplumber pipewire-pulse fonts-dejavu-core xdg-user-dirs libgl1-mesa-dri
+            python3 python3-pil udisks2 brightnessctl pipewire wireplumber pipewire-pulse pulseaudio-utils fonts-dejavu-core xdg-user-dirs libgl1-mesa-dri
         MORE="libsdl3-0 network-manager bluez mpv imv icoutils libarchive-tools transmission-cli gamemode mesa-vulkan-drivers dolphin-emu";;
     dnf)
         root dnf install -qy gcc gcc-c++ git curl meson ninja-build pkgconf-pkg-config bison hwdata-devel util-linux \
@@ -65,12 +65,12 @@ packages() {
             'pkgconfig(xcb-icccm)' 'pkgconfig(xcb-ewmh)' 'pkgconfig(xcb-renderutil)' 'pkgconfig(expat)' 'pkgconfig(libffi)' \
             'pkgconfig(libxml-2.0)' 'pkgconfig(glib-2.0)' 'pkgconfig(pangocairo)' 'pkgconfig(cairo)' 'pkgconfig(librsvg-2.0)' \
             'pkgconfig(libjpeg)' 'pkgconfig(freetype2)' 'pkgconfig(fontconfig)' 'pkgconfig(libpipewire-0.3)' 'pkgconfig(libsystemd)' \
-            'pkgconfig(Qt6Core)' python3 python3-pillow udisks2 brightnessctl pipewire wireplumber dejavu-sans-fonts \
+            'pkgconfig(Qt6Core)' python3 python3-pillow udisks2 brightnessctl pipewire wireplumber pulseaudio-utils dejavu-sans-fonts \
             dejavu-sans-mono-fonts xdg-user-dirs mesa-dri-drivers
         MORE="SDL3 NetworkManager bluez mpv imv icoutils bsdtar transmission-cli gamemode mesa-vulkan-drivers dolphin-emu";;
     pacman)
         root pacman -S --needed --noconfirm --noprogressbar base-devel git curl
-        MORE="networkmanager bluez-utils mpv imv icoutils transmission-cli gamemode dolphin-emu xorg-xwayland";;
+        MORE="networkmanager bluez-utils mpv imv icoutils transmission-cli gamemode dolphin-emu xorg-xwayland pulseaudio";;
     esac
     # Each on its own: what a distribution does not have is left out.
     local p

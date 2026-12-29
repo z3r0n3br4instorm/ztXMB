@@ -6,7 +6,7 @@
     session. Private to zrn-xmb; both sides are always built together.
   </description>
 
-  <interface name="zrn_xmb_manager_v1" version="3">
+  <interface name="zrn_xmb_manager_v1" version="6">
     <description summary="menu shell control">
       The "active app" is the toplevel that has, or last had, keyboard focus.
 
@@ -72,6 +72,101 @@
       <arg name="id" type="string" summary="desktop id without .desktop"/>
     </request>
 
+    <request name="get_secondaries">
+      <description summary="ask for the displays that tile, i.e. not the primary">
+        The compositor replies with one secondary_info event per in-layout
+        display that is not the primary, then secondaries_done. With only
+        one display, there are none.
+      </description>
+    </request>
+
+    <request name="tile_next">
+      <description summary="start the next app on this display">
+        The next app that maps goes to this display instead of the
+        primary. Used by the menu's "Start on ..." entries. One launch
+        only; the choice is not stored.
+      </description>
+      <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+    </request>
+
+    <request name="tile_assign">
+      <description summary="pin or unpin an app to a display">
+        assign is 1 to pin the app (by app id) to this display, 2 to
+        unpin it. Pinned apps are remembered in tiles.conf and moved
+        to this display when they next map. The move is applied at
+        once to a mapped app with this id. 0 leaves the assignment
+        alone (only the move below applies).
+      </description>
+      <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+      <arg name="app_id" type="string" summary="app id of the app"/>
+      <arg name="assign" type="uint" summary="1 pin, 2 unpin, 0 leave"/>
+    </request>
+
+    <request name="get_primary">
+      <description summary="ask for the primary display">
+        The compositor replies with one primary_info event, or none
+        when no display is in layout.
+      </description>
+    </request>
+
+    <request name="tile_move_active">
+      <description summary="move the active app to a display, now">
+        Moves the active app to this display at once and pins it there
+        (tiles.conf). Moving it to the primary unpins it and marks it
+        as explicitly placed, so it tiles there. Does nothing when
+        no app is active.
+      </description>
+      <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+    </request>
+
+    <request name="tile_resize_active">
+      <description summary="resize the active tiled app while it is alone">
+        mode: 0 full width, 1 half, 2 two-thirds, 3 one-third. Only
+        applies to a lone tiled app; with more than one app on the
+        display the tiling layout wins. Session only, not stored.
+      </description>
+      <arg name="mode" type="uint"/>
+    </request>
+
+    <request name="get_apps">
+      <description summary="ask for every open app">
+        The compositor replies with one app_info event per mapped
+        app, then apps_done. serial uniquely identifies an app.
+      </description>
+    </request>
+
+    <request name="close_app">
+      <description summary="close the app with this serial">
+        Does nothing when no such app is open.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+
+    <request name="tile_move_serial">
+      <description summary="move the app with this serial to a display">
+        Like tile_move_active, but for a chosen app.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="name" type="string" summary="connector name, e.g. HDMI-A-1"/>
+    </request>
+
+    <request name="tile_resize_serial">
+      <description summary="resize the app with this serial">
+        Like tile_resize_active, but for a chosen app.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="mode" type="uint"/>
+    </request>
+
+    <request name="tile_shift_serial">
+      <description summary="swap the app with this serial with its neighbour">
+        dir: 0 up, 1 down, 2 left, 3 right. Swaps tile positions
+        on its display; a no-op when there is no neighbour that way.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="dir" type="uint"/>
+    </request>
+
     <event name="menu_toggle">
       <description summary="the user asked for the menu">
         Super was pressed and released alone, or the gamepad Guide button was
@@ -87,6 +182,26 @@
       <arg name="running" type="uint" summary="number of mapped toplevels"/>
       <arg name="app_id" type="string" summary="app id (or X11 class) of the active app"/>
       <arg name="title" type="string" summary="title of the active app"/>
+      <arg name="active_output" type="string" summary="connector of the active app, or empty"/>
+    </event>
+
+    <event name="focus_result" since="3">
+      <description summary="reply to focus_matching">
+        found is 1 if an existing window was raised and focused, else 0.
+      </description>
+      <arg name="found" type="uint"/>
+    </event>
+
+    <event name="app_info">
+      <description summary="one open app, from get_apps"/>
+      <arg name="serial" type="uint" summary="unique app serial"/>
+      <arg name="app_id" type="string" summary="app id (or X11 class)"/>
+      <arg name="title" type="string" summary="window title"/>
+      <arg name="output" type="string" summary="connector it is on"/>
+    </event>
+
+    <event name="apps_done">
+      <description summary="no more app_info events follow"/>
     </event>
 
     <event name="output_info">
@@ -109,18 +224,32 @@
       <description summary="no more output_info events follow"/>
     </event>
 
+    <event name="secondary_info">
+      <description summary="one secondary display, from get_secondaries"/>
+      <arg name="name" type="string" summary="connector name"/>
+    </event>
+
+    <event name="secondaries_done">
+      <description summary="no more secondary_info events follow"/>
+    </event>
+
+    <event name="tiles_changed">
+      <description summary="a tiling assignment changed">
+        Sent after tile_assign or tile_move_active. The shell re-asks
+        for the secondaries.
+      </description>
+    </event>
+
+    <event name="primary_info">
+      <description summary="the primary display, from get_primary"/>
+      <arg name="name" type="string" summary="connector name"/>
+    </event>
+
     <event name="display_changed">
       <description summary="a display setting changed">
         Sent after set_display has been applied. The shell re-reads its
         preferred output and refreshes the Displays column.
       </description>
-    </event>
-
-    <event name="focus_result" since="3">
-      <description summary="reply to focus_matching">
-        found is 1 if an existing window was raised and focused, else 0.
-      </description>
-      <arg name="found" type="uint"/>
     </event>
   </interface>
 </protocol>

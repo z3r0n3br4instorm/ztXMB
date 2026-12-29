@@ -15,7 +15,7 @@
 #define AUDIO_WAIT 3.0   /* seconds to wait for the sound server */
 
 static struct {
-    bool play, logo, started, chime, ready, drawn;
+    bool play, logo, started, chime, chime_pending, ready, drawn;
     Sound sound;
     double asked, t0, skipped; /* < 0 = not yet */
     double black;              /* since when the display shows black; < 0 = not yet */
@@ -107,6 +107,14 @@ void boot_step(void)
 {
     if (!B.ready || !(B.drawn || app.offscreen))
         return;
+    /* The audio server can be slower than the screen: if the visuals
+     * started before it was ready, play the chime as soon as it is,
+     * instead of dropping it for the whole session. */
+    if (B.chime_pending && !app.offscreen && audio_ready()) {
+        B.chime_pending = false;
+        audio_play(B.sound);
+        audio_hold(false);
+    }
     if (B.started)
         return;
     /* A TV shows nothing for a while after its mode was set. */
@@ -120,9 +128,14 @@ void boot_step(void)
         return;
     B.started = true;
     B.t0 = app.now;
-    if (B.chime)
-        audio_play(B.sound);
-    audio_hold(false);
+    if (B.chime) {
+        if (!app.offscreen && !audio_ready())
+            B.chime_pending = true; /* keep the hold until it plays */
+        else
+            audio_play(B.sound);
+    }
+    if (!B.chime_pending)
+        audio_hold(false);
     if (wait)
         g_printerr("start-up: began after %.2f s of black\n", app.now - B.black);
 }

@@ -42,6 +42,7 @@ These work without a shell. Apps never see the Super key itself.
     volume_down = wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
     mute = wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
     mic_mute = wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+    guide = on            # off: leave BTN_MODE to Steam's overlay
     brightness_up = brightnessctl set 5%+
     brightness_down = brightnessctl --min-value=1 set 5%-
     media_play =
@@ -57,7 +58,12 @@ These work without a shell. Apps never see the Super key itself.
 
 A media key with an empty command goes to the app. `window_state = maximized`
 still fills the screen, but does not tell apps that they are fullscreen: with
-`fullscreen`, browsers hide their tabs and address bar as after F11.
+`fullscreen`, browsers hide their tabs and address bar as after F11. The
+volume/mute defaults above are only when `wpctl` is installed; without it
+the compositor uses the `pactl` equivalents, and Sound Settings uses
+`pactl` too. The session script starts PipeWire + WirePlumber (or
+PulseAudio, if PipeWire is absent) when no audio server is running, so
+menu tones work from a greetd / text-console login.
 Keyboard layout: `XKB_DEFAULT_LAYOUT`, `_VARIANT`, `_OPTIONS`, `_MODEL`,
 `_RULES`. Cursor: `XCURSOR_THEME`, `XCURSOR_SIZE`.
 
@@ -108,8 +114,34 @@ rate.
 
 `mode` is `WxH@HZ` (HZ 0 or missing = any rate); deleting the line, or
 Reset All Displays, goes back to automatic. The primary display carries
-the menu and all apps; the other display shows only the wallpaper.
-The line above is the built-in entry. Order for an entry: that size within 1 Hz;
+the menu and all apps; the other displays tile their apps instead of
+showing only the wallpaper (see `tiles.conf` below).
+
+### tiles.conf
+`$XDG_CONFIG_HOME/zrn-xmb/tiles.conf`, written only from the menu.
+Tiling is secondary by default: the primary keeps one app at a
+time, and on any other display normal apps tile by default -- one
+fills the display, two sit side by side, three is one across the top
+and two below, four are quarters, then rows of ceil(sqrt(n)) apps
+(each row fills the width, so no space is left unused). Fullscreen
+apps and dialogs never tile. The primary only tiles for an app the
+user explicitly moved there. The menu's Triangle (options) panel on
+an app or game offers "Start on <display>" (the next app to map goes
+there, once, nothing stored) and, on the running app, "Move to
+<display>", "Move to primary", the "Size:" choices for a lone tiled
+app, and "Close". A move to a secondary pins the app by app id:
+
+    HDMI-A-1.assign = firefox
+
+Pinned apps come back on that display. The protocol is v4; see
+`protocol/zrn-xmb-v1.xml` (`get_secondaries`, `get_primary`,
+`tile_next`, `tile_assign`, `tile_move_active`, `tile_resize_active`).
+
+Placement decisions are logged to
+`$XDG_STATE_HOME/zrn-xmb/zrn-xmb.log` (falling back to
+`~/.local/state/zrn-xmb/zrn-xmb.log`): first commits, tile boxes,
+moves and resizes.
+The built-in entry's order: that size within 1 Hz;
 a listed mode within 8 pixels (drivers write 1366 as 1360 or 1368); a custom
 mode, if there was none of these; that size at another rate; `fallback`; the
 preferred mode; everything else, largest first.

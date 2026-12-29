@@ -34,6 +34,7 @@ typedef struct {
     bool have_manager;   /* zrn_xmb_manager_v1 is there */
     unsigned running;    /* open apps, from app_state */
     char *app_title, *app_id;
+    char *active_output;    /* connector of the active app, or "" */
     HintStyle hints;
     bool quit;
 
@@ -53,6 +54,6 @@ extern App app;
 time_t app_walltime(void);
 void app_set_mode(Mode mode);
 void app_menu_toggle(void);
-void app_state_changed(unsigned running, const char *id, const char *title);
+void app_state_changed(unsigned running, const char *id, const char *title, const char *output);
 
 #endif

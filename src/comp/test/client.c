@@ -242,18 +242,36 @@ static const struct zwp_locked_pointer_v1_listener lock_l = {on_locked, on_unloc
 /* --- zrn-xmb --- */
 static void on_toggle(void *d, struct zrn_xmb_manager_v1 *m) { puts("menu_toggle"); }
 static void on_state(void *d, struct zrn_xmb_manager_v1 *m, uint32_t n, const char *id,
-		const char *title) {
-	printf("app_state %u '%s' '%.40s' %zu\n", n, id, title, strlen(title));
+		const char *title, const char *out) {
+	(void)m;
+	printf("app_state %u '%s' '%.40s' on '%s' %zu\n", n, id, title, out, strlen(title));
 }
-NOP(on_info, struct zrn_xmb_manager_v1 *m, const char *n, const char *mk, const char *md,
-	int32_t w, int32_t h, int32_t r, uint32_t rot, const char *modes, uint32_t p)
-NOP(on_infos_done, struct zrn_xmb_manager_v1 *m)
-NOP(on_displays, struct zrn_xmb_manager_v1 *m)
+static void on_app_info(void *d, struct zrn_xmb_manager_v1 *m, uint32_t serial,
+		const char *id, const char *title, const char *out) {
+	(void)d, (void)m;
+	printf("app_info %u '%s' '%.40s' on '%s'\n", serial, id, title, out);
+}
+NOP(zrn_apps_done, struct zrn_xmb_manager_v1 *m)
+NOP(zrn_info, struct zrn_xmb_manager_v1 *m, const char *a, const char *b, const char *cc,
+	int32_t dd, int32_t ee, int32_t ff, uint32_t gg, const char *h, uint32_t ii)
+NOP(zrn_done, struct zrn_xmb_manager_v1 *m)
+static void on_secondary(void *d, struct zrn_xmb_manager_v1 *m, const char *n) {
+	(void)d, (void)m; printf("secondary_info %s\n", n);
+}
+NOP(zrn_secondaries_done, struct zrn_xmb_manager_v1 *m)
+static void on_tiles(void *d, struct zrn_xmb_manager_v1 *m) { (void)d, (void)m; puts("tiles_changed"); }
+NOP(zrn_primary_info, struct zrn_xmb_manager_v1 *m, const char *n)
+NOP(zrn_display_changed, struct zrn_xmb_manager_v1 *m)
+/* Order follows the generated header: menu_toggle, app_state,
+ * app_info, apps_done, output_info, outputs_done, secondary_info,
+ * secondaries_done, tiles_changed, primary_info, display_changed. */
 static void on_focus_result(void *d, struct zrn_xmb_manager_v1 *m, uint32_t found) {
 	printf("focus_result %u\n", found);
 }
-static const struct zrn_xmb_manager_v1_listener zrn_l = {on_toggle, on_state, on_info,
-	on_infos_done, on_displays, on_focus_result};
+static const struct zrn_xmb_manager_v1_listener zrn_l =
+	{on_toggle, on_state, on_focus_result, on_app_info, zrn_apps_done, zrn_info, zrn_done,
+	 on_secondary, zrn_secondaries_done, on_tiles, zrn_primary_info,
+	 zrn_display_changed};
 
 /* --- outputs and registry --- */
 NOP(o_geo, struct wl_output *o, int32_t a, int32_t b, int32_t c, int32_t e, int32_t f,
@@ -543,10 +561,47 @@ static void run(char *line) {
 	} else if (!strcmp(c, "shot")) { /* shot PATH OUTPUT [WITH_CURSOR] */
 		sscanf(line, "%*s %*s %255s %d", b, &v[0]);
 		screenshot(a, b, v[0]);
-	} else if (!strcmp(c, "zrn")) {
+	} else	if (!strcmp(c, "zrn")) {
 		if (!strcmp(a, "close_active")) zrn_xmb_manager_v1_close_active(zrn);
 		if (!strcmp(a, "focus_app")) zrn_xmb_manager_v1_focus_app(zrn);
 		if (!strcmp(a, "quit_session")) zrn_xmb_manager_v1_quit_session(zrn);
+		if (!strcmp(a, "get_secondaries")) zrn_xmb_manager_v1_get_secondaries(zrn);
+		if (!strcmp(a, "tile_next")) {
+			sscanf(line, "%*s %*s %255s", b);
+			if (b[0]) zrn_xmb_manager_v1_tile_next(zrn, b);
+		}
+		if (!strcmp(a, "tile_assign")) {
+			char c2[256] = ""; int n = 0;
+			sscanf(line, "%*s %*s %255s %255s %d", b, c2, &n);
+			if (b[0] && c2[0])
+				zrn_xmb_manager_v1_tile_assign(zrn, b, c2, (uint32_t)n);
+		}
+		if (!strcmp(a, "get_apps")) zrn_xmb_manager_v1_get_apps(zrn);
+		if (!strcmp(a, "close_app")) {
+			unsigned s = 0;
+			sscanf(line, "%*s %*s %u", &s);
+			if (s) zrn_xmb_manager_v1_close_app(zrn, s);
+		}
+		if (!strcmp(a, "tile_move_serial")) {
+			unsigned s = 0; char b2[256] = "";
+			sscanf(line, "%*s %*s %u %255s", &s, b2);
+			if (s && b2[0]) zrn_xmb_manager_v1_tile_move_serial(zrn, s, b2);
+		}
+		if (!strcmp(a, "tile_resize_serial")) {
+			unsigned s = 0, mode = 0;
+			sscanf(line, "%*s %*s %u %u", &s, &mode);
+			if (s) zrn_xmb_manager_v1_tile_resize_serial(zrn, s, mode);
+		}
+		if (!strcmp(a, "tile_shift_serial")) {
+			unsigned s = 0, dir = 0;
+			sscanf(line, "%*s %*s %u %u", &s, &dir);
+			if (s) zrn_xmb_manager_v1_tile_shift_serial(zrn, s, dir);
+		}
+		if (!strcmp(a, "tile_move_active")) {
+			sscanf(line, "%*s %*s %255s", b);
+			if (b[0]) zrn_xmb_manager_v1_tile_move_active(zrn, b);
+		}
+
 	} else if (!strcmp(c, "match")) { /* match WM_CLASS ID, "-" for none */
 		sscanf(line, "%*s %*s %255s", b);
 		zrn_xmb_manager_v1_focus_matching(zrn, strcmp(a, "-") ? a : "", strcmp(b, "-") ? b : "");

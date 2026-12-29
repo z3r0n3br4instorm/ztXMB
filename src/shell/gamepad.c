@@ -24,10 +24,14 @@ typedef struct {
     unsigned source;
     unsigned short cross, circle, triangle, square;  /* button codes */
     HintStyle hints;
+
     struct { int mid, half; } axis[2];       /* left stick */
     struct { int mid, half; } raxis[2];      /* right stick X, Y */
     int stick[2], hat[2];                    /* -1, 0, 1 */
     int rstick_x, rstick;                    /* right stick X, Y: -1, 0, 1 */
+    bool trig[2];                            /* analog triggers held */
+    struct input_id id;
+    char phys[64];
     bool dpad[4];
     bool grabbed;
 } Pad;
@@ -57,8 +61,13 @@ static Button direction(void)
 {
     for (unsigned i = 0; i < pads->len; i++) {
         const Pad *p = pads->pdata[i];
+        /* Left stick, then the right stick as a fallback. */
         int x = p->hat[0] ? p->hat[0] : p->dpad[3] - p->dpad[2] ? p->dpad[3] - p->dpad[2] : p->stick[0];
         int y = p->hat[1] ? p->hat[1] : p->dpad[1] - p->dpad[0] ? p->dpad[1] - p->dpad[0] : p->stick[1];
+        if (!x && !y) {
+            x = p->rstick_x;
+            y = p->rstick;
+        }
         if (y) {
             app.hints = p->hints;
             return y < 0 ? B_UP : B_DOWN;
@@ -188,12 +197,20 @@ static void pad_event(Pad *p, const struct input_event *e)
     if (e->type == EV_ABS) {
         if (e->code == ABS_X || e->code == ABS_Y)
             set_stick(p, e->code == ABS_Y, e->value);
+
         else if (e->code == ABS_RX)
             set_rstick_x(p, e->value);
         else if (e->code == ABS_RY)
             set_rstick(p, e->value);
         else if (e->code == ABS_HAT0X || e->code == ABS_HAT0Y)
             p->hat[e->code == ABS_HAT0Y] = (e->value > 0) - (e->value < 0);
+        else if (e->code == ABS_Z || e->code == ABS_RZ) {
+            bool held = e->value > 180;
+            int i = e->code == ABS_RZ;
+            if (active && held && !p->trig[i])
+                scene_button(i ? B_PAGE_DOWN : B_PAGE_UP, false);
+            p->trig[i] = held;
+        }
         return;
     }
     if (e->type != EV_KEY || e->value == 2)
@@ -217,6 +234,9 @@ static void pad_event(Pad *p, const struct input_event *e)
         scene_button(B_PAGE_UP, false);
     else if (e->code == BTN_TR)
         scene_button(B_PAGE_DOWN, false);
+    else if (e->code == BTN_SELECT)
+        scene_button(B_CIRCLE, false);
+
     else if (e->code == BTN_THUMBR) {
         if (page_wants_text()) {
             search_launch();
@@ -278,8 +298,21 @@ static void pad_open(const char *name)
     if (!pad && !stick)
         goto no;
     struct input_id id = {0};
+    char phys[64] = "";
     ioctl(fd, EVIOCGID, &id);
+    ioctl(fd, EVIOCGPHYS(sizeof(phys)), phys);
+    /* One Pad per physical device: several event nodes for one pad
+     * would fire every button twice. */
+    for (unsigned i = 0; i < pads->len; i++) {
+        Pad *q = pads->pdata[i];
+        if (q->id.bustype == id.bustype && q->id.vendor == id.vendor &&
+            q->id.product == id.product && q->id.version == id.version &&
+            (!q->phys[0] || !phys[0] || !strcmp(q->phys, phys)))
+            goto no;
+    }
     Pad *p = g_new0(Pad, 1);
+    p->id = id;
+    g_strlcpy(p->phys, phys, sizeof p->phys);
     p->path = path;
     p->fd = fd;
     p->hints = HINT_LETTERS;
@@ -288,14 +321,20 @@ static void pad_open(const char *name)
     } else if (id.vendor == 0x054c) {  /* Sony: named by position */
         p->cross = BTN_SOUTH, p->circle = BTN_EAST, p->triangle = BTN_NORTH, p->square = BTN_WEST;
         p->hints = HINT_SONY;
+    } else if (id.vendor == 0x28de && !HAS(keys, BTN_A)) {
+        /* Steam Controller in Steam Input mode reports position codes;
+         * in XInput mode it reports BTN_A/B/X/Y like an Xbox pad. */
+        p->cross = BTN_SOUTH, p->circle = BTN_EAST, p->triangle = BTN_NORTH, p->square = BTN_WEST;
+        p->hints = HINT_SONY;
     } else if (id.vendor == 0x057e) {  /* Nintendo: A is the right button */
         p->cross = BTN_EAST, p->circle = BTN_SOUTH, p->triangle = BTN_NORTH, p->square = BTN_WEST;
     } else {                  /* Xbox drivers report the letters */
         p->cross = BTN_A, p->circle = BTN_B, p->triangle = BTN_Y, p->square = BTN_X;
     }
+    static const int axes[2] = {ABS_X, ABS_Y};
     for (int a = 0; a < 2; a++) {
         struct input_absinfo ai;
-        if (HAS(abs, ABS_X + a) && ioctl(fd, EVIOCGABS(ABS_X + a), &ai) == 0 && ai.maximum > ai.minimum) {
+        if (HAS(abs, axes[a]) && ioctl(fd, EVIOCGABS(axes[a]), &ai) == 0 && ai.maximum > ai.minimum) {
             p->axis[a].mid = (int)(((long)ai.maximum + ai.minimum) / 2);
             p->axis[a].half = (int)(((long)ai.maximum - ai.minimum) / 2);
         }

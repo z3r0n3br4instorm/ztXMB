@@ -1,4 +1,5 @@
-/* Sound Settings: volume and output device (wpctl), key tone, start-up sound. */
+/* Sound Settings: volume and output device (wpctl, or pactl when
+ * there is no PipeWire), key tone, start-up sound. */
 #include "audio.h"
 #include "settings.h"
 #ifdef __APPLE__
@@ -9,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { int id; char *name; bool current; } Sink;
+typedef struct { char *id; char *name; bool current; } Sink; /* id: wpctl number, pactl Name: */
 
 static struct {
     bool known, muted;
@@ -17,6 +18,7 @@ static struct {
     GPtrArray *sinks;
     int want;       /* volume still to be sent, -1 = none */
     bool sending;
+    bool pactl;     /* no wpctl: talk PulseAudio instead */
 } A = {.want = -1};
 
 static void sink_free(void *p)
@@ -24,6 +26,7 @@ static void sink_free(void *p)
     g_free(((Sink *)p)->name);
     g_free(p);
 }
+
 
 #ifdef __APPLE__
 static void add_sink(int id, const char *name, bool current)
@@ -71,6 +74,56 @@ static void set_sink(const char *id, int n)
     sound_refresh();
 }
 #else
+/* pactl: "Volume: front-left: 65536 / 100% ..." + "Mute: yes/no" */
+static void got_volume_pactl(bool ok, const char *out, void *u)
+{
+    (void)u;
+    if (!ok)
+        return;
+    const char *v = strstr(out, "Volume:");
+    const char *pct = v ? strchr(v, '/') : NULL;
+    if (!pct)
+        return;
+    A.volume = (int)lround(g_ascii_strtod(pct + 1, NULL));
+    A.muted = (const char *)strstr(out, "Mute: yes") != NULL;
+    A.known = true;
+    ui_rebuild("set:sound");
+}
+
+/* pactl list-sinks blocks: Name: <...>, Mute:, Volume: ... / NN%,
+ * Flags: ... DEFAULT ... */
+static void got_status_pactl(bool ok, const char *out, void *u)
+{
+    (void)u;
+    if (!ok)
+        return;
+    GPtrArray *s = g_ptr_array_new_with_free_func(sink_free);
+    char **blocks = g_strsplit(out, "\n\n", -1);
+    for (char **b = blocks; *b; b++) {
+        char *name = NULL, *vol = strstr(*b, "Volume:");
+        char *pct = vol ? strchr(vol, '/') : NULL;
+        if (!pct)
+            continue;
+        const char *nl = strstr(*b, "Name: <");
+        if (nl) {
+            const char *v = nl + 7, *gt = strchr(v, '>');
+            if (gt)
+                name = g_strndup(v, (size_t)(gt - v));
+        }
+        Sink *k = g_new(Sink, 1);
+        *k = (Sink){g_strdup(name ? name : ""), g_strdup(name ? name : "?"),
+                    strstr(*b, "Flags:") && strstr(strstr(*b, "Flags:"), "DEFAULT") != NULL};
+        g_free(name);
+        (void)pct;
+        g_ptr_array_add(s, k);
+    }
+    g_strfreev(blocks);
+    if (A.sinks)
+        g_ptr_array_free(A.sinks, TRUE);
+    A.sinks = s;
+    ui_rebuild("set:sound");
+}
+
 /* "Volume: 0.45 [MUTED]" */
 static void got_volume(bool ok, const char *out, void *u)
 {
@@ -111,7 +164,8 @@ static void got_status(bool ok, const char *out, void *u)
         if (vol)
             *vol = 0;
         Sink *k = g_new(Sink, 1);
-        *k = (Sink){id, g_strstrip(name), memchr(*l, '*', num - *l) != NULL};
+        char *ids = g_strdup_printf("%ld", id);
+        *k = (Sink){ids, g_strstrip(name), memchr(*l, '*', num - *l) != NULL};
         g_ptr_array_add(s, k);
     }
     g_strfreev(lines);
@@ -123,10 +177,19 @@ static void got_status(bool ok, const char *out, void *u)
 
 void sound_refresh(void)
 {
-    if (!have_program("wpctl"))
+    if (have_program("wpctl"))
+        A.pactl = false;
+    else if (have_program("pactl"))
+        A.pactl = true;
+    else
         return;
-    proc_run(ARGV("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"), 4000, got_volume, NULL);
-    proc_run(ARGV("wpctl", "status"), 4000, got_status, NULL);
+    if (A.pactl) {
+        proc_run(ARGV("pactl", "get-sink-volume", "@DEFAULT_SINK@"), 4000, got_volume_pactl, NULL);
+        proc_run(ARGV("pactl", "list-sinks"), 4000, got_status_pactl, NULL);
+    } else {
+        proc_run(ARGV("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"), 4000, got_volume, NULL);
+        proc_run(ARGV("wpctl", "status"), 4000, got_status, NULL);
+    }
 }
 
 /* One wpctl at a time; a held key only changes what is sent next. */
@@ -148,8 +211,13 @@ static void send_volume(void)
     g_snprintf(v, sizeof v, "%d%%", A.want);
     A.want = -1;
     A.sending = true;
-    proc_change(ARGV("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", v), 4000,
-                volume_sent, NULL);
+    if (A.pactl) {
+        proc_change(ARGV("pactl", "set-sink-volume", "@DEFAULT_SINK@", v), 4000,
+                    volume_sent, NULL);
+    } else {
+        proc_change(ARGV("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", v), 4000,
+                    volume_sent, NULL);
+    }
 }
 
 static void set_volume(const char *arg, int v)
@@ -170,13 +238,19 @@ static void changed(bool ok, const char *out, void *u)
 static void set_mute(const char *arg, int on)
 {
     (void)arg;
-    proc_change(ARGV("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", on ? "1" : "0"), 4000, changed, NULL);
+    if (A.pactl)
+        proc_change(ARGV("pactl", "set-sink-mute", "@DEFAULT_SINK@", on ? "1" : "0"), 4000, changed, NULL);
+    else
+        proc_change(ARGV("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", on ? "1" : "0"), 4000, changed, NULL);
 }
 
 static void set_sink(const char *id, int n)
 {
     (void)n;
-    proc_change(ARGV("wpctl", "set-default", id), 4000, changed, NULL);
+    if (A.pactl)
+        proc_change(ARGV("pactl", "set-default-sink", id), 4000, changed, NULL);
+    else
+        proc_change(ARGV("wpctl", "set-default", id), 4000, changed, NULL);
 }
 
 #endif
@@ -196,9 +270,7 @@ static void act_sink(Item *it)
     panel_begin(it->title);
     for (unsigned i = 0; A.sinks && i < A.sinks->len; i++) {
         const Sink *s = A.sinks->pdata[i];
-        char id[16];
-        g_snprintf(id, sizeof id, "%d", s->id);
-        panel_add(s->name, s->current, set_sink, id, 0);
+        panel_add(s->name, s->current, set_sink, s->id, 0);
     }
     panel_show();
 }

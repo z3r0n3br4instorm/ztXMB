@@ -69,6 +69,10 @@ static struct {
     uint32_t repeat_key;
     struct wl_callback *repeat_ask; /* the compositor has nothing older for us */
 
+    GPtrArray *secondaries; /* char*; refreshed by get_secondaries */
+    GPtrArray *apps;        /* AppEntry*; last get_apps answer */
+    GPtrArray *apps_build;  /* AppEntry*; being built by mgr_app_info */
+    char *primary;          /* cached from get_primary */
     struct wl_cursor_theme *cursors;
     struct wl_surface *cursor;
     uint32_t enter_serial;
@@ -745,21 +749,67 @@ static void mgr_toggle(void *d, struct zrn_xmb_manager_v1 *m)
     app_menu_toggle();
 }
 
-static struct { bool pending; uint32_t running; char *id, *title; } early;
+static struct { bool pending; uint32_t running; char *id, *title, *output; } early;
+static bool apps_pending, apps_again;
 
-static void mgr_state(void *d, struct zrn_xmb_manager_v1 *m, uint32_t running, const char *id, const char *title)
+static void request_apps(void)
+{
+    if (!C.manager) return;
+    if (apps_pending) { apps_again = true; return; }
+    apps_pending = true;
+    if (C.apps_build)
+        g_ptr_array_free(C.apps_build, TRUE);
+    C.apps_build = NULL;
+    zrn_xmb_manager_v1_get_apps(C.manager);
+}
+
+static void mgr_state(void *d, struct zrn_xmb_manager_v1 *m, uint32_t running, const char *id, const char *title, const char *output)
 {
     (void)d, (void)m;
     if (C.started) {
-        app_state_changed(running, id, title);
+        app_state_changed(running, id, title, output);
+        /* Refresh on every state change (focus, output, map, unmap),
+         * not only when the count changes: an app that opens without
+         * taking focus was invisible until another app quit. */
+        request_apps();
         return;
     }
     early.pending = true; /* the menu does not exist yet */
     early.running = running;
     g_free(early.id);
     g_free(early.title);
+    g_free(early.output);
     early.id = g_strdup(id);
     early.title = g_strdup(title);
+    early.output = g_strdup(output);
+}
+
+static void mgr_app_info(void *d, struct zrn_xmb_manager_v1 *m, uint32_t serial,
+                         const char *id, const char *title, const char *output)
+{
+    (void)d, (void)m;
+    if (!C.apps_build)
+        C.apps_build = g_ptr_array_new_with_free_func((GDestroyNotify)g_free);
+    for (unsigned i = 0; i < C.apps_build->len; i++)
+        if (((AppEntry *)C.apps_build->pdata[i])->serial == serial)
+            return; /* stale stream still answering: never duplicate */
+    AppEntry *e = g_new0(AppEntry, 1);
+    *e = (AppEntry){.serial = serial, .id = g_strdup(id), .title = g_strdup(title), .output = g_strdup(output)};
+    g_ptr_array_add(C.apps_build, e);
+}
+
+static void mgr_apps_done(void *d, struct zrn_xmb_manager_v1 *m)
+{
+    (void)d, (void)m;
+    if (C.apps)
+        g_ptr_array_free(C.apps, TRUE);
+    C.apps = C.apps_build;
+    C.apps_build = NULL;
+    apps_pending = false;
+    if (apps_again) {
+        apps_again = false;
+        request_apps();
+    }
 }
 
 static void mgr_output_info(void *d, struct zrn_xmb_manager_v1 *m, const char *name,
@@ -797,6 +847,37 @@ static void mgr_display_changed(void *d, struct zrn_xmb_manager_v1 *m)
     }
 }
 
+static void mgr_secondary(void *d, struct zrn_xmb_manager_v1 *m, const char *name)
+{
+    (void)d, (void)m;
+    if (!C.secondaries)
+        C.secondaries = g_ptr_array_new_with_free_func(g_free);
+    g_ptr_array_add(C.secondaries, g_strdup(name));
+}
+
+static void mgr_secondaries_done(void *d, struct zrn_xmb_manager_v1 *m)
+{
+    (void)d, (void)m;
+    if (!C.secondaries)
+        C.secondaries = g_ptr_array_new_with_free_func(g_free);
+}
+
+static void mgr_primary_info(void *d, struct zrn_xmb_manager_v1 *m, const char *name)
+{
+    (void)d, (void)m;
+    g_free(C.primary);
+    C.primary = g_strdup(name);
+}
+
+static void mgr_tiles_changed(void *d, struct zrn_xmb_manager_v1 *m)
+{
+    (void)d, (void)m;
+    if (C.secondaries) {
+        g_ptr_array_free(C.secondaries, TRUE);
+        C.secondaries = NULL;
+    }
+}
+
 static struct { void (*cb)(bool found, void *user); void *user; } focus_req;
 
 static void mgr_focus_result(void *d, struct zrn_xmb_manager_v1 *m, uint32_t found)
@@ -822,7 +903,9 @@ static bool focus_matching_req(const char *wm_class, const char *id, void (*cb)(
 }
 
 static const struct zrn_xmb_manager_v1_listener mgr_listener =
-    {mgr_toggle, mgr_state, mgr_output_info, mgr_outputs_done, mgr_display_changed, mgr_focus_result};
+    {mgr_toggle, mgr_state, mgr_focus_result, mgr_app_info, mgr_apps_done, mgr_output_info, mgr_outputs_done,
+     mgr_secondary, mgr_secondaries_done, mgr_tiles_changed,
+     mgr_primary_info, mgr_display_changed};
 
 static void close_active(void)
 {
@@ -851,7 +934,7 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         C.shell_version = MIN(v, 4);
         C.shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, C.shell_version);
     } else if (!strcmp(iface, zrn_xmb_manager_v1_interface.name)) {
-        C.manager = wl_registry_bind(r, name, &zrn_xmb_manager_v1_interface, MIN(v, 3));
+        C.manager = wl_registry_bind(r, name, &zrn_xmb_manager_v1_interface, MIN(v, 6));
         C.manager_name = name;
         app.have_manager = true;
         zrn_xmb_manager_v1_add_listener(C.manager, &mgr_listener, NULL);
@@ -994,7 +1077,7 @@ int wl_run(bool boot)
     C.started = true;
     gamepad_set_active(true, false);
     if (early.pending)
-        app_state_changed(early.running, early.id, early.title);
+        app_state_changed(early.running, early.id, early.title, early.output);
 
     C.loop = g_main_loop_new(NULL, FALSE);
     C.ready = true;
@@ -1049,6 +1132,98 @@ void display_query(DisplayDone done, void *user)
     C.disp_done = done;
     C.disp_user = user;
     zrn_xmb_manager_v1_get_outputs(C.manager);
+}
+
+/* tile_secondaries: ask once, then serve the cache. The options
+ * panels that call this build synchronously, so a cache miss just
+ * returns what is there (possibly empty) and the next open sees it. */
+GPtrArray *tile_secondaries(void)
+{
+    if (C.manager && !C.secondaries)
+        zrn_xmb_manager_v1_get_secondaries(C.manager);
+    return C.secondaries;
+}
+
+void tile_next(const char *name)
+{
+    if (C.manager && name && *name)
+        zrn_xmb_manager_v1_tile_next(C.manager, name);
+}
+
+void tile_assign(const char *name, const char *app_id, int assign)
+{
+    if (C.manager && name && *name && app_id && *app_id)
+        zrn_xmb_manager_v1_tile_assign(C.manager, name, app_id, (uint32_t)assign);
+}
+
+void tile_move_active(const char *name)
+{
+    if (C.manager && name && *name)
+        zrn_xmb_manager_v1_tile_move_active(C.manager, name);
+}
+
+/* Cached primary display name, or NULL until the compositor answers. */
+const char *tile_primary(void)
+{
+    if (C.manager && !C.primary)
+        zrn_xmb_manager_v1_get_primary(C.manager);
+    return C.primary;
+}
+
+/* Resize the active lone tiled app: 0 full, 1 half, 2 two-thirds, 3 third. */
+void tile_resize_active(int mode)
+{
+    if (C.manager)
+        zrn_xmb_manager_v1_tile_resize_active(C.manager, (uint32_t)mode);
+}
+
+GPtrArray *app_list(void)
+{
+    if (C.manager && !C.apps && !apps_pending)
+        request_apps();
+    return C.apps;
+}
+
+void close_app_serial(uint32_t serial)
+{
+    if (C.manager)
+        zrn_xmb_manager_v1_close_app(C.manager, serial);
+}
+
+/* Close every serial in a comma-separated list (one app, many windows). */
+void close_all_serials(const char *arg, int n)
+{
+    (void)n;
+    if (!arg || !*arg) return;
+    char *copy = g_strdup(arg);
+    for (char *p = copy; *p; p++)
+        if (*p == ',') *p = '\0';
+    for (char *p = copy; *p || p == copy; ) {
+        if (*p)
+            close_app_serial((uint32_t)strtoul(p, NULL, 10));
+        p = strchr(p, '\0');
+        if (!p) break;
+        p++;
+    }
+    g_free(copy);
+}
+
+void tile_move_serial(uint32_t serial, const char *name)
+{
+    if (C.manager && name && *name)
+        zrn_xmb_manager_v1_tile_move_serial(C.manager, serial, name);
+}
+
+void tile_resize_serial(uint32_t serial, int mode)
+{
+    if (C.manager)
+        zrn_xmb_manager_v1_tile_resize_serial(C.manager, serial, (uint32_t)mode);
+}
+
+void tile_shift_serial(uint32_t serial, int dir)
+{
+    if (C.manager)
+        zrn_xmb_manager_v1_tile_shift_serial(C.manager, serial, (uint32_t)dir);
 }
 
 void display_set(const char *name, const char *mode, int rotation, int primary)

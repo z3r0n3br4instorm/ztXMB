@@ -12,6 +12,7 @@ makedepends=(meson ninja wayland-protocols)
 optdepends=('transmission-cli: torrents in the Store' 'umu-launcher: Windows games' 'icoutils: icons of Windows games'
   'networkmanager: network settings' 'bluez-utils: Bluetooth settings'
   'mpv: music and video' 'imv: photos' 'xorg-xwayland: X11 programs'
+  'pulseaudio: volume and mute settings when no PipeWire is installed'
   'python-cryptography: unpack your own firmware for the original look')
 source=(zrn-xmb-src.tar.gz)
 sha256sums=(SKIP)

@@ -6,7 +6,8 @@ nvidia-open nvidia-utils nvidia-settings lib32-nvidia-utils egl-wayland libva-nv
 vulkan-icd-loader lib32-vulkan-icd-loader vulkan-tools mesa mesa-utils
 # laptop: ASUS WMI, fans, keyboard light, battery, brightness
 asusctl power-profiles-daemon upower brightnessctl acpid fwupd
-# sound: AMD HDA 1022:15e3, ACP, NVIDIA HDMI
+# sound: AMD HDA 1022:15e3, ACP, NVIDIA HDMI (PipeWire default;
+# pulseaudio is the fallback the session script uses if PipeWire is absent)
 sof-firmware alsa-utils alsa-ucm-conf pipewire pipewire-alsa pipewire-pulse pipewire-jack wireplumber rtkit
 # network and bluetooth: r8169 Ethernet; USB adapters
 networkmanager wireless-regdb bluez bluez-utils usbutils pciutils

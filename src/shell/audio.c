@@ -12,7 +12,6 @@
 #define RATE 48000
 #define VOICES 8
 #define RETRY_MS 500
-#define TRIES 6           /* about 3 s: PipeWire may start after us */
 
 typedef struct { float *data; int frames; } Clip;   /* interleaved stereo */
 
@@ -293,7 +292,10 @@ static void *connect_thread(void *unused)
     A.loop = pw_thread_loop_new("zrn-xmb-audio", NULL);
     if (!A.loop || pw_thread_loop_start(A.loop) < 0)
         return NULL;
-    for (A.tries = 0; A.tries < TRIES; A.tries++) {
+    /* The server may start after us (the session script starts it, but
+     * a user session may not), so keep trying: giving up once meant
+     * no menu sounds for the whole session. */
+    for (;;) {
         pw_thread_loop_lock(A.loop);
         bool ok = try_connect();
         pw_thread_loop_unlock(A.loop);
@@ -385,7 +387,7 @@ bool audio_ready(void) { return g_atomic_int_get(&A.streaming) && g_atomic_int_g
 
 void audio_play(Sound s)
 {
-    if (!A.enabled || (A.muted && !chime(s)) || !audio_ready())
+    if (!A.enabled || (A.muted && !chime(s)) || !audio_ready() || !A.loop)
         return;
     g_atomic_int_or((guint *)&A.requests, 1u << s);
 #ifdef __APPLE__

@@ -233,9 +233,9 @@ static void word(const char *w)
     else if (g_str_has_prefix(w, "shot"))
         shot(w[4] == ':' ? w + 5 : "shot");
     else if (g_str_has_prefix(w, "app:"))
-        app_state_changed(app.running + 1, "test", w + 4);
+        app_state_changed(app.running + 1, "test", w + 4, "");
     else if (!strcmp(w, "noapp"))
-        app_state_changed(0, "", "");
+        app_state_changed(0, "", "", "");
     else if (!strcmp(w, "toggle"))
         app_menu_toggle();
     else if (!strcmp(w, "state"))

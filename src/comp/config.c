@@ -3,10 +3,31 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "server.h"
 
-static const struct { const char *key, *def; } commands[CMD_COUNT] = {
+/* Audio defaults follow the server that is actually installed: wpctl
+ * for PipeWire, pactl for PulseAudio. A comp.conf line always wins,
+ * because load_file() runs after this table is built. */
+static bool have_program(const char *name) {
+	const char *path = getenv("PATH");
+	if (!path)
+		return false;
+	char *copy = strdup(path);
+	for (char *dir = strtok(copy, ":"); dir; dir = strtok(NULL, ":")) {
+		char buf[4096];
+		snprintf(buf, sizeof(buf), "%s/%s", dir, name);
+		if (access(buf, X_OK) == 0) {
+			free(copy);
+			return true;
+		}
+	}
+	free(copy);
+	return false;
+}
+
+static struct { const char *key, *def; } commands[CMD_COUNT] = {
 	[CMD_VOLUME_UP] = {"volume_up",
 		"wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"},
 	[CMD_VOLUME_DOWN] = {"volume_down",
@@ -55,7 +76,10 @@ static void set(struct config *c, const char *key, const char *v) {
 			return;
 		}
 	}
-	if (!strcmp(key, "tap")) {
+	if (!strcmp(key, "guide")) {
+		/* guide = off: the Steam button is left to Steam's overlay. */
+		c->guide = parse_bool(v);
+	} else if (!strcmp(key, "tap")) {
 		c->tap = parse_bool(v);
 	} else if (!strcmp(key, "natural_scroll")) {
 		c->natural_scroll = parse_bool(v);
@@ -98,9 +122,15 @@ static bool load_file(struct config *c, const char *path) {
 
 void config_load(struct config *c, const char *path) {
 	*c = (struct config){
-		.tap = true, .natural_scroll = true,
+		.tap = true, .natural_scroll = true, .guide = true,
 		.repeat_rate = 25, .repeat_delay = 600, .cursor_hide_ms = 3000,
 	};
+	if (!have_program("wpctl") && have_program("pactl")) {
+		commands[CMD_VOLUME_UP].def = "pactl set-sink-volume @DEFAULT_SINK@ +5%";
+		commands[CMD_VOLUME_DOWN].def = "pactl set-sink-volume @DEFAULT_SINK@ -5%";
+		commands[CMD_MUTE].def = "pactl set-sink-mute @DEFAULT_SINK@ toggle";
+		commands[CMD_MIC_MUTE].def = "pactl set-source-mute @DEFAULT_SOURCE@ toggle";
+	}
 	for (int i = 0; i < CMD_COUNT; i++) {
 		c->cmd[i] = strdup(commands[i].def);
 	}

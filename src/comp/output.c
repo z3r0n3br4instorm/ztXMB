@@ -10,18 +10,41 @@
 #include "display.h"
 #include "server.h"
 
-/* Where new windows go. */
+/* Where new windows go by default: the primary, not the display
+ * the pointer or focus happens to be on. Apps that belong elsewhere
+ * are sent there by tile_output_for / next_output before this is
+ * consulted, so launching from the menu always opens on the main
+ * display unless the app is pinned or was started there on purpose. */
 struct output *output_target(struct server *s) {
-	if (s->focused_output && s->focused_output->in_layout) {
-		return s->focused_output;
-	}
 	struct output *o;
-	wl_list_for_each(o, &s->outputs, link) {
-		if (o->in_layout) {
-			return o;
-		}
+	if (display_primary()) {
+		wl_list_for_each(o, &s->outputs, link)
+			if (o->in_layout && !strcmp(o->wlr->name, display_primary()))
+				return o;
 	}
+	wl_list_for_each(o, &s->outputs, link)
+		if (o->in_layout)
+			return o;
 	return NULL;
+}
+
+struct output *output_by_name(struct server *s, const char *name) {
+	struct output *o;
+	wl_list_for_each(o, &s->outputs, link)
+		if (!strcmp(o->wlr->name, name)) return o;
+	return NULL;
+}
+
+/* The primary is the one named in display.conf, else the first in
+ * the layout. Tiling applies to every other display. */
+bool output_is_primary(struct server *s, struct output *o) {
+	if (!o) return false;
+	if (display_primary())
+		return !strcmp(o->wlr->name, display_primary());
+	struct output *first = NULL;
+	wl_list_for_each(first, &s->outputs, link)
+		if (first->in_layout) return first == o;
+	return false;
 }
 
 struct output *output_at(struct server *s, double x, double y) {
@@ -335,7 +358,10 @@ static void plan(struct server *s) {
 		if (primary) {
 			struct app *a;
 			wl_list_for_each(a, &s->all_apps, all_link) {
-				if (!a->unmanaged && a->output != primary) {
+				/* An app pinned to a secondary display (tiles.conf)
+				 * stays there; the rest come home to the primary. */
+				if (!a->unmanaged && a->output != primary &&
+						!tile_assigned(a->output_name[0] ? a->output_name : "", app_id(a))) {
 					app_set_output(a, primary);
 				}
 			}
@@ -546,6 +572,7 @@ void output_init(struct server *s) {
 	out_set_internal(getenv("ZRN_XMB_TEST_INTERNAL"));
 
 	display_init();
+	tile_init();
 	out_rules_init(&s->out_rules);
 	out_rules_load(&s->out_rules, "/etc/zrn-xmb/outputs.conf");
 	char path[4096];
@@ -582,6 +609,7 @@ void output_reapply(struct server *s, const char *name) {
 }
 
 void output_finish(struct server *s) {
+	tile_finish();
 	display_finish();
 	unlisten(&s->new_output);
 	unlisten(&s->layout_change);

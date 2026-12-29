@@ -5,7 +5,9 @@
 #include <sys/wait.h>
 
 #include "display.h"
+#include "log.h"
 #include "server.h"
+#include "tile.h"
 #include "zrn-xmb-v1-protocol.h"
 
 #define BACKOFF_MIN_MS 250
@@ -136,6 +138,153 @@ static void handle_set_display(struct wl_client *c, struct wl_resource *r,
 	}
 }
 
+static void send_tiles_changed(struct server *s) {
+	struct wl_resource *res;
+	wl_resource_for_each(res, &s->shell_resources)
+		zrn_xmb_manager_v1_send_tiles_changed(res);
+}
+
+static void handle_get_secondaries(struct wl_client *c, struct wl_resource *r) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct output *o;
+	wl_list_for_each(o, &s->outputs, link)
+		if (o->in_layout && !output_is_primary(s, o))
+			zrn_xmb_manager_v1_send_secondary_info(r, o->wlr->name);
+	zrn_xmb_manager_v1_send_secondaries_done(r);
+}
+
+static void handle_tile_next(struct wl_client *c, struct wl_resource *r,
+		const char *name) {
+	(void)c, (void)r;
+	struct server *s = wl_resource_get_user_data(r);
+	struct output *o = output_by_name(s, name);
+	if (o && o->in_layout)
+		snprintf(s->next_output, sizeof(s->next_output), "%s", name);
+}
+
+static void handle_tile_assign(struct wl_client *c, struct wl_resource *r,
+		const char *name, const char *aid, uint32_t assign) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	if (!output_by_name(s, name) || !aid || !*aid)
+		return;
+	if (assign == 1 || assign == 2)
+		tile_assign(name, aid, assign == 1);
+	if (assign == 1) {
+		struct app *a;
+		wl_list_for_each(a, &s->all_apps, all_link)
+			if (a->mapped && !a->unmanaged && !strcmp(app_id(a), aid) &&
+					(!a->output || strcmp(a->output->wlr->name, name))) {
+				struct output *o = output_by_name(s, name);
+				if (o)
+					tile_move_app(s, a, o);
+				break;
+			}
+	}
+	send_tiles_changed(s);
+}
+
+static void handle_get_primary(struct wl_client *c, struct wl_resource *r) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct output *o;
+	wl_list_for_each(o, &s->outputs, link)
+		if (o->in_layout && output_is_primary(s, o)) {
+			zrn_xmb_manager_v1_send_primary_info(r, o->wlr->name);
+			break;
+		}
+}
+
+static struct app *app_by_serial(struct server *s, uint32_t serial) {
+	struct app *a;
+	wl_list_for_each(a, &s->all_apps, all_link)
+		if (a->serial == serial)
+			return a;
+	return NULL;
+}
+
+static void tile_resize_app(struct server *s, struct app *a, uint32_t mode) {
+	if (!a || !a->output || a->unmanaged || a->fullscreen ||
+			(output_is_primary(s, a->output) && !a->tile_explicit))
+		return;
+	double frac = mode == 1 ? 0.5 : mode == 2 ? 2.0 / 3.0 :
+		mode == 3 ? 1.0 / 3.0 : 1.0;
+	log_line("resize %s mode=%u (was solo=%.3f)", app_id(a) && *app_id(a) ? app_id(a) : "(no app id)", mode, a->solo_frac);
+	/* Every window of this app shares one tile, so resize the group. */
+	struct app *b;
+	wl_list_for_each(b, &s->all_apps, all_link)
+		if (b->output == a->output && !strcmp(app_id(b) ? app_id(b) : "", app_id(a) ? app_id(a) : ""))
+			b->solo_frac = frac;
+	app_layout(a);
+}
+
+static void handle_tile_resize_active(struct wl_client *c, struct wl_resource *r,
+		uint32_t mode) {
+	(void)c, (void)r;
+	struct server *s = wl_resource_get_user_data(r);
+	tile_resize_app(s, s->active, mode);
+}
+
+static void handle_get_apps(struct wl_client *c, struct wl_resource *r) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct app *a;
+	wl_list_for_each(a, &s->apps, link) {
+		const char *id = app_id(a), *title = app_title(a);
+		zrn_xmb_manager_v1_send_app_info(r, a->serial,
+			id && *id ? id : "", title && *title ? title : "",
+			a->output ? a->output->wlr->name : "");
+	}
+	zrn_xmb_manager_v1_send_apps_done(r);
+}
+
+static void handle_close_app(struct wl_client *c, struct wl_resource *r,
+		uint32_t serial) {
+	(void)c, (void)r;
+	struct server *s = wl_resource_get_user_data(r);
+	struct app *a = app_by_serial(s, serial);
+	if (a && a->mapped)
+		app_close(a);
+}
+
+static void handle_tile_move_serial(struct wl_client *c, struct wl_resource *r,
+		uint32_t serial, const char *name) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct app *a = app_by_serial(s, serial);
+	struct output *o = output_by_name(s, name);
+	if (!a || !a->mapped || !o || !o->in_layout)
+		return;
+	tile_move_app(s, a, o);
+	send_tiles_changed(s);
+}
+
+static void handle_tile_resize_serial(struct wl_client *c, struct wl_resource *r,
+		uint32_t serial, uint32_t mode) {
+	(void)c, (void)r;
+	struct server *s = wl_resource_get_user_data(r);
+	tile_resize_app(s, app_by_serial(s, serial), mode);
+}
+
+static void handle_tile_shift_serial(struct wl_client *c, struct wl_resource *r,
+		uint32_t serial, uint32_t dir) {
+	(void)c, (void)r;
+	struct server *s = wl_resource_get_user_data(r);
+	tile_shift_app(s, app_by_serial(s, serial), dir);
+}
+
+static void handle_tile_move_active(struct wl_client *c, struct wl_resource *r,
+		const char *name) {
+	(void)c;
+	struct server *s = wl_resource_get_user_data(r);
+	struct output *o = output_by_name(s, name);
+	if (!o || !o->in_layout || !s->active)
+		return;
+	tile_move_app(s, s->active, o);
+	send_tiles_changed(s);
+}
+
 static bool same_id(const char *a, const char *b) {
 	return a && *a && b && !strcasecmp(a, b);
 }
@@ -169,6 +318,17 @@ static const struct zrn_xmb_manager_v1_interface impl = {
 	.quit_session = handle_quit,
 	.get_outputs = handle_get_outputs,
 	.set_display = handle_set_display,
+	.get_secondaries = handle_get_secondaries,
+	.get_primary = handle_get_primary,
+	.tile_next = handle_tile_next,
+	.tile_assign = handle_tile_assign,
+	.tile_move_active = handle_tile_move_active,
+	.tile_resize_active = handle_tile_resize_active,
+	.get_apps = handle_get_apps,
+	.close_app = handle_close_app,
+	.tile_move_serial = handle_tile_move_serial,
+	.tile_resize_serial = handle_tile_resize_serial,
+	.tile_shift_serial = handle_tile_shift_serial,
 	.focus_matching = handle_focus_matching,
 };
 
@@ -188,7 +348,7 @@ static void on_bind(struct wl_client *client, void *data, uint32_t version,
 	wl_resource_set_implementation(r, &impl, s, on_resource_destroy);
 	wl_list_insert(&s->shell_resources, wl_resource_get_link(r));
 	zrn_xmb_manager_v1_send_app_state(r, s->sent_running, s->sent_app_id,
-		s->sent_title);
+		s->sent_title, s->sent_output);
 	wlr_scene_node_set_enabled(&s->alarm->node, false);
 }
 
@@ -217,20 +377,25 @@ void shell_send_state(struct server *s) {
 	uint32_t running = wl_list_length(&s->apps);
 	char *id = copy(s->active ? app_id(s->active) : NULL);
 	char *title = copy(s->active ? app_title(s->active) : NULL);
-	if (!id || !title || (running == s->sent_running &&
-			!strcmp(id, s->sent_app_id) && !strcmp(title, s->sent_title))) {
+	char *output = copy(s->active && s->active->output ? s->active->output->wlr->name : NULL);
+	if (!id || !title || !output || (running == s->sent_running &&
+			!strcmp(id, s->sent_app_id) && !strcmp(title, s->sent_title) &&
+			!strcmp(output, s->sent_output))) {
 		free(id);
 		free(title);
+		free(output);
 		return;
 	}
 	free(s->sent_app_id);
 	free(s->sent_title);
+	free(s->sent_output);
 	s->sent_running = running;
 	s->sent_app_id = id;
 	s->sent_title = title;
+	s->sent_output = output;
 	struct wl_resource *r;
 	wl_resource_for_each(r, &s->shell_resources) {
-		zrn_xmb_manager_v1_send_app_state(r, running, id, title);
+		zrn_xmb_manager_v1_send_app_state(r, running, id, title, output);
 	}
 }
 
@@ -238,9 +403,10 @@ void shell_init(struct server *s) {
 	wl_list_init(&s->shell_resources);
 	s->sent_app_id = strdup("");
 	s->sent_title = strdup("");
+	s->sent_output = strdup("");
 	s->shell_timer = wl_event_loop_add_timer(s->loop, on_restart, s);
 	s->shell_global = wl_global_create(s->display,
-		&zrn_xmb_manager_v1_interface, 3, s, on_bind);
+		&zrn_xmb_manager_v1_interface, 6, s, on_bind);
 }
 
 void shell_finish(struct server *s) {

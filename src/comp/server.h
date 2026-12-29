@@ -29,6 +29,7 @@
 
 #include "display.h"
 #include "outpolicy.h"
+#include "tile.h"
 
 #define SHELL_NAMESPACE "zrn-xmb"
 #define MAX_KEYS 32
@@ -46,7 +47,7 @@ enum media_cmd {
 
 struct config {
 	char *cmd[CMD_COUNT];
-	bool tap, natural_scroll;
+	bool tap, natural_scroll, guide; /* guide = off: Steam users own BTN_MODE */
 	bool no_log_screen; /* never lease the internal panel */
 	bool start_maximized; /* window_state = maximized */
 	int repeat_rate, repeat_delay;
@@ -71,6 +72,8 @@ struct server {
 	struct wl_listener session_active;
 	struct wl_event_source *sig[3];
 
+		int64_t guide_last_sec; /* last BTN_MODE toggle, CLOCK_MONOTONIC */
+	int guide_last_nsec;
 	/* Scene, bottom to top. */
 	struct wlr_scene *scene;
 	struct wlr_scene_rect *alarm; /* shown when the shell keeps dying */
@@ -92,6 +95,7 @@ struct server {
 	struct wl_list apps; /* app.link; mapped apps, most recent first */
 	struct wl_list all_apps; /* app.all_link; also those not mapped yet */
 	struct app *active, *activated;
+	uint32_t next_serial; /* unique per app, for protocol identification */
 	struct app *x11_focus; /* override-redirect window that wants keys */
 	struct wl_listener new_toplevel, new_decoration, xdg_activate;
 
@@ -149,9 +153,10 @@ struct server {
 	int64_t shell_started;
 	struct wl_event_source *shell_timer;
 	struct wl_global *shell_global;
+	char next_output[64]; /* "Start on" from the menu: next mapped app goes here, once */
 	struct wl_list shell_resources;
 	uint32_t sent_running;
-	char *sent_app_id, *sent_title;
+	char *sent_app_id, *sent_title, *sent_output;
 
 	/* xwayland.c */
 #if ZRN_XWAYLAND
@@ -194,10 +199,20 @@ struct app {
 	struct output *output;
 	char output_name[64]; /* where it belongs, kept while the output is gone */
 	bool mapped;
+	uint32_t serial;    /* unique per app, assigned at creation */
 	bool unmanaged;     /* override-redirect X11 window; never in s->apps */
 	bool fullscreen;    /* else it fills the usable area */
 	bool asked_fullscreen;
 	bool floating;      /* dialog or fixed-size window: centred */
+	bool tiled;         /* gets tile_box from its output's tiling */
+	struct wlr_box tile_box; /* layout coords, valid when tiled */
+	bool laid_out;      /* app_layout has run at least once */
+	bool layout_tiled;  /* tiled state as of the last app_layout */
+	struct wlr_box layout_box; /* tile_box as of the last app_layout */
+	bool output_is_pinned; /* output was chosen by next_output or a pin */
+	bool tile_explicit;  /* user explicitly put it on the primary: tile there */
+	double solo_frac;    /* lone tiled app: width share (1 = full) */
+	int tile_pos;        /* reading-order slot on its display, -1 = unset */
 	struct wlr_xdg_toplevel_decoration_v1 *deco;
 
 	struct wl_listener map, unmap, commit, destroy, new_popup;
@@ -257,6 +272,8 @@ struct output *output_at(struct server *s, double x, double y);
 void output_reset_render(struct server *s);
 void output_plan_soon(struct server *s);
 void output_reapply(struct server *s, const char *name);
+struct output *output_by_name(struct server *s, const char *name);
+bool output_is_primary(struct server *s, struct output *o);
 
 /* app.c */
 void app_init(struct server *s);
@@ -274,6 +291,11 @@ void app_layout(struct app *a);
 void app_place(struct app *a);
 void app_close(struct app *a);
 void app_set_activated(struct app *a, bool activated);
+
+/* tile placement (in app.c, which owns app_layout) */
+void tile_relayout(struct server *s);
+void tile_shift_app(struct server *s, struct app *a, uint32_t dir);
+void tile_move_app(struct server *s, struct app *a, struct output *o);
 
 /* popup.c */
 void popup_create(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent,

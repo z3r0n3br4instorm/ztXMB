@@ -33,7 +33,8 @@ comp_args = ['-D_GNU_SOURCE', '-DWLR_USE_UNSTABLE',
 
 executable('zrn-xmb-comp',
   files('main.c', 'config.c', 'util.c', 'output.c', 'outpolicy.c', 'display.c', 'focus.c',
-    'app.c', 'popup.c', 'layer.c', 'xwayland.c', 'input.c', 'pointer.c',
+    'app.c', 'popup.c', 'layer.c', 'xwayland.c', 'input.c', 'pointer.c', 'tile.c',
+    'log.c',
     'gamepad.c', 'shell.c', 'lease.c', 'testhooks.c') + comp_protos,
   c_args: comp_args,
   dependencies: [comp_wlroots, comp_server, comp_xkb, comp_xcb, comp_icccm,
@@ -41,6 +42,12 @@ executable('zrn-xmb-comp',
     dependency('libdrm'),
     comp_cc.find_library('m', required: false)],
   install: true)
+
+test('tile', executable('zrn-xmb-tile-test',
+  files('test/tile_test.c', 'tile.c'),
+  dependencies: [comp_wlroots],
+  c_args: ['-D_GNU_SOURCE', '-Wno-unused-parameter',
+    '-Wno-missing-field-initializers'], build_by_default: false))
 
 test('outpolicy', executable('zrn-xmb-outpolicy-test',
   files('test/outpolicy_test.c', 'outpolicy.c'),

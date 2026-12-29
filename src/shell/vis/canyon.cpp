@@ -494,11 +494,26 @@ Canyon::Stats Canyon::stats() const
     return st;
 }
 
+namespace {
+
+void line_v(char *buf, std::size_t n, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+
+void line_v(char *buf, std::size_t n, const char *fmt, ...)
+{
+    std::va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, n, fmt, ap);
+    va_end(ap);
+}
+
+} // namespace
+
 void Canyon::dumpState(std::string &out) const
 {
     char buf[512];
     auto line = [&](const char *fmt, auto... args) {
-        std::snprintf(buf, sizeof buf, fmt, args...);
+        line_v(buf, sizeof buf, fmt, __builtin_va_arg_pack());
         out += buf;
         out += '\n';
     };

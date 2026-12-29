@@ -9,6 +9,7 @@
 #include "pages.h"
 #include "running.h"
 #include "ui_state.h"
+#include "wl.h"
 #include "util.h"
 #include <string.h>
 
@@ -446,9 +447,24 @@ static void open_settings(const char *id, int n)
     g_free(title);
 }
 
+static void opt_start_on(const char *id, int n)
+{
+    GPtrArray *secs = tile_secondaries();
+    if (secs && (unsigned)n < secs->len)
+        tile_next(secs->pdata[n]);
+    start(id, 0);
+}
+
 static void game_options(Item *it)
 {
     panel_add(tr("explore_category_game/msg_game_start", "Start"), false, start, it->arg, 0);
+    GPtrArray *secs = tile_secondaries();
+    if (secs)
+        for (unsigned i = 0; i < secs->len; i++) {
+            char *label = g_strdup_printf("Start on %s", (const char *)secs->pdata[i]);
+            panel_add(label, false, opt_start_on, it->arg, (int)i);
+            g_free(label);
+        }
     if (running_is_game(it->title))
         panel_add("Close", false, kill_game, it->arg, 0);
 

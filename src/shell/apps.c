@@ -1,4 +1,5 @@
 #include "apps.h"
+#include "wl.h"
 #include "pages.h"
 #include "app.h"
 #ifdef __APPLE__
@@ -554,9 +555,26 @@ static void opt_info(const char *id, int n)
     dialog_line("File", a->file);
 }
 
+static void opt_start_on(const char *id, int n)
+{
+    /* num is the index into tile_secondaries(); the compositor sends
+     * the next mapped app to that display, then forgets it. */
+    GPtrArray *secs = tile_secondaries();
+    if (secs && (unsigned)n < secs->len)
+        tile_next(secs->pdata[n]);
+    opt_start(id, 0);
+}
+
 static void app_options(Item *it)
 {
     panel_add(tr("explore_category_game/msg_game_start", "Start"), false, opt_start, it->arg, 0);
+    GPtrArray *secs = tile_secondaries();
+    if (secs)
+        for (unsigned i = 0; i < secs->len; i++) {
+            char *label = g_strdup_printf("Start on %s", (const char *)secs->pdata[i]);
+            panel_add(label, false, opt_start_on, it->arg, (int)i);
+            g_free(label);
+        }
     panel_add(tr("explore_plugin_full/msg_info", "Information"), false, opt_info, it->arg, 0);
 }
 

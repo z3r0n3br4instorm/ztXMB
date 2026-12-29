@@ -12,4 +12,24 @@ ls /dev/dri/renderD* >/dev/null 2>&1 || export WLR_RENDERER_ALLOW_SOFTWARE=1
 if [ -z "$other" ] && [ -d /sys/module/nvidia_drm ] && [ -e /dev/nvidiactl ]; then
     export GBM_BACKEND=nvidia-drm __GLX_VENDOR_LIBRARY_NAME=nvidia LIBVA_DRIVER_NAME=nvidia NVD_BACKEND=direct
 fi
+# Audio: the menu tones need a server, and a greetd / text-console
+# session starts none. Start one only if none is already running
+# (a PulseAudio server answers pactl info; PipeWire shows as a process
+# or a PIPEWIRE_SOCKET). PipeWire + WirePlumber first, PulseAudio
+# as the fallback, so a pure-PulseAudio install still gets sound.
+if [ -z "$PIPEWIRE_SOCKET" ] && ! pgrep -x pipewire >/dev/null 2>&1 \
+        && ! pactl info >/dev/null 2>&1; then
+    if command -v pipewire >/dev/null 2>&1; then
+        pipewire >/dev/null 2>&1 &
+        command -v wireplumber >/dev/null 2>&1 && wireplumber >/dev/null 2>&1 &
+    elif command -v pulseaudio >/dev/null 2>&1; then
+        pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 &
+    fi
+    # Give the server a moment to make its socket before the shell connects.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ -n "$PIPEWIRE_SOCKET" ] && break
+        pgrep -x pipewire >/dev/null 2>&1 || pactl info >/dev/null 2>&1 && break
+        sleep 0.2
+    done
+fi
 exec systemd-cat -t zrn-xmb zrn-xmb-comp "$@"
