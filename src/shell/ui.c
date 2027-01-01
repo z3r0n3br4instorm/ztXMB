@@ -372,7 +372,7 @@ static void dialog_begin(DialogKind kind, const char *title, const char *body)
     d->kind = kind;
     d->scroll = 0;
     d->sel = 1;
-    d->opened = app.now;
+    d->opened = d->moved = app.now;
     g_ptr_array_set_size(d->lines, 0);
     d->open = true;
     d->show.to = 1;
@@ -452,7 +452,7 @@ static void dialog_button(Button b)
         if (to != d->sel)
             audio_play(SND_CURSOR);
         d->sel = to;
-        d->opened = app.now;
+        d->moved = app.now;
         return;
     }
     if (d->kind == DLG_INFO && (b == B_UP || b == B_DOWN)) {

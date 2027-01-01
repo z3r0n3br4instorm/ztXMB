@@ -78,8 +78,10 @@ int main(int argc, char **argv)
             i++;
             if (!strcmp(a, "--assets"))
                 asset_set_dir(strcmp(v, "none") ? v : "");
-            else if (!strcmp(a, "--time"))
+            else if (!strcmp(a, "--time")) {
                 app.time_offset = parse_time(v);
+                app.has_time_override = true;
+            }
             else if (!strcmp(a, "--render-frames"))
                 o.frames = atoi(v);
             else if (!strcmp(a, "--out"))

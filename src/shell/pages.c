@@ -2,6 +2,7 @@
 #include "audio.h"
 #include "pages_state.h"
 #include "setup.h"
+#include "status.h"
 #include "ui_state.h"
 #include "util.h"
 #include <string.h>
@@ -529,6 +530,105 @@ static void text_button(Button b)
     }
 }
 
+/* ---- date and time picker --------------------------------------------- */
+
+static int clock_days_in_month(int y, int m)
+{
+    static const int d[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0))
+        return 29;
+    return d[CLAMP(m - 1, 0, 11)];
+}
+
+static int clock_field_count(void) { return status_24h() ? 5 : 6; }
+
+/* Field role at visual slot idx: 'Y','M','D','h','m','a' */
+static char clock_field_role(int idx)
+{
+    const char *o = status_date_order();
+    if (idx < 3)
+        return o[idx] == 'y' ? 'Y' : o[idx] == 'm' ? 'M' : 'D';
+    return idx == 3 ? 'h' : idx == 4 ? 'm' : 'a';
+}
+
+static void clock_adjust(int delta)
+{
+    char role = clock_field_role(page.clk_field);
+    if (role == 'Y') {
+        page.clk_year = CLAMP(page.clk_year + delta, 1970, 2099);
+    } else if (role == 'M') {
+        page.clk_month = ((page.clk_month - 1 + delta) % 12 + 12) % 12 + 1;
+    } else if (role == 'D') {
+        int dim = clock_days_in_month(page.clk_year, page.clk_month);
+        page.clk_day = ((page.clk_day - 1 + delta) % dim + dim) % dim + 1;
+    } else if (role == 'h') {
+        page.clk_hour = ((page.clk_hour + delta) % 24 + 24) % 24;
+    } else if (role == 'm') {
+        page.clk_min = ((page.clk_min + delta) % 60 + 60) % 60;
+    } else if (role == 'a') {
+        page.clk_hour = (page.clk_hour + 12) % 24;
+    }
+    int dim = clock_days_in_month(page.clk_year, page.clk_month);
+    if (page.clk_day > dim)
+        page.clk_day = dim;
+    page.moved = app.now;
+    audio_play(SND_CURSOR);
+}
+
+void clock_show(const char *title, int year, int month, int day, int hour, int minute,
+                ClockDone done)
+{
+    begin(PAGE_CLOCK, title, NULL);
+    page.clk_year = CLAMP(year, 1970, 2099);
+    page.clk_month = CLAMP(month, 1, 12);
+    page.clk_day = CLAMP(day, 1, clock_days_in_month(page.clk_year, page.clk_month));
+    page.clk_hour = CLAMP(hour, 0, 23);
+    page.clk_min = CLAMP(minute, 0, 59);
+    page.clk_field = 0;
+    page.clock_done = done;
+    show();
+}
+
+static void clock_button(Button b)
+{
+    int n = clock_field_count();
+    switch (b) {
+    case B_LEFT:
+        page.clk_field = (page.clk_field + n - 1) % n;
+        page.moved = app.now;
+        audio_play(SND_CURSOR);
+        break;
+    case B_RIGHT:
+        page.clk_field = (page.clk_field + 1) % n;
+        page.moved = app.now;
+        audio_play(SND_CURSOR);
+        break;
+    case B_UP:
+        clock_adjust(1);
+        break;
+    case B_DOWN:
+        clock_adjust(-1);
+        break;
+    case B_CROSS:
+    case B_START: {
+        ClockDone fn = page.clock_done;
+        int y = page.clk_year, mo = page.clk_month, d = page.clk_day;
+        int h = page.clk_hour, mi = page.clk_min;
+        audio_play(SND_DECIDE);
+        page_close();
+        if (fn)
+            fn(y, mo, d, h, mi);
+        break;
+    }
+    case B_CIRCLE:
+        audio_play(SND_CANCEL);
+        page_close();
+        break;
+    default:
+        break;
+    }
+}
+
 /* ---- input ------------------------------------------------------------ */
 
 void page_button(Button b, bool repeat)
@@ -551,6 +651,8 @@ void page_button(Button b, bool repeat)
         choice_button(b, step);
     } else if (page.kind == PAGE_TEXT) {
         text_button(b);
+    } else if (page.kind == PAGE_CLOCK) {
+        clock_button(b);
     } else if (b == B_CIRCLE && page.cancel) {
         audio_play(SND_CANCEL);
         page.cancel();
@@ -577,6 +679,17 @@ void page_click(int kind, int index)
         page.search_sel = index;
         audio_play(SND_DECIDE);
         search_launch_sel();
+        return;
+    } else if (kind == HIT_BUTTON && page.kind == PAGE_CLOCK) {
+        if (index == 100)
+            clock_adjust(1);
+        else if (index == 101)
+            clock_adjust(-1);
+        else if (index >= 0 && index < clock_field_count()) {
+            page.clk_field = index;
+            page.moved = app.now;
+            audio_play(SND_CURSOR);
+        }
         return;
     } else if (kind == HIT_KEY && page.kind == PAGE_TEXT) {
         page.row = index / (KEY_COLS + 1);

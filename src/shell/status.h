@@ -11,6 +11,15 @@ typedef struct {
 } Status;
 extern Status status;
 void status_poll(void);                       /* cheap reads from /sys */
+/* Effective wall time with configured offset, time zone and DST applied. */
+GDateTime *status_now(void);
+const char *status_timezone_id(void);
+void status_set_timezone(const char *tz_id);
+int status_dst_mode(void);                    /* -1 auto, 0 standard, 1 daylight saving */
+bool status_is_dst(void);
+void status_set_dst_mode(int mode);
+void status_set_datetime(int year, int month, int day, int hour, int minute);
+void status_reset_time(void);
 /* User-chosen formats; the caller frees. */
 char *status_format_date(GDateTime *t);
 char *status_format_clock(GDateTime *t);

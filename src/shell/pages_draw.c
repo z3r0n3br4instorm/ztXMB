@@ -1,6 +1,7 @@
 /* Drawing of the pages in pages.h, in 1080p pixels like everything else. */
 #include "apps.h"
 #include "pages_state.h"
+#include "status.h"
 #include "text.h"
 #include "ui_draw.h"
 #include "util.h"
@@ -339,6 +340,77 @@ static void draw_text_entry(float a)
     }
 }
 
+static void draw_clock_arrow(float cx, float cy, bool up, float a)
+{
+    const Tex *tex = asset_tex(up ? "arrow.up" : "arrow.down");
+    float d = PX(ARROW) * 1.15f;
+    if (tex)
+        gfx_tex(tex, roundf(cx - d / 2), roundf(cy - d / 2), roundf(d), roundf(d), WHITE(a));
+    else
+        image_draw_builtin("arrow-left", cx, cy, d, WHITE(a), up ? (float)M_PI / 2 : -(float)M_PI / 2);
+}
+
+static void draw_clock(float a)
+{
+    draw_title(page.title, NULL, a);
+    text_draw(tr("sysconf_plugin/msg_datetime_set", "Set the time and date."),
+              PX(PX_DIALOG), view.w / 2, view.h / 2 - S(150), PX(DIALOG_W), ALIGN_CENTER, WHITE(a));
+    bool h24 = status_24h();
+    const char *o = status_date_order();
+    int n = h24 ? 5 : 6;
+    char buf[6][16];
+    float fw[6];
+    float px = PX(PX_ITEM) * 1.45f;
+    for (int i = 0; i < n; i++) {
+        char role = i < 3 ? (o[i] == 'y' ? 'Y' : o[i] == 'm' ? 'M' : 'D')
+                          : (i == 3 ? 'h' : i == 4 ? 'm' : 'a');
+        if (role == 'Y')
+            g_snprintf(buf[i], sizeof buf[i], "%04d", page.clk_year);
+        else if (role == 'M')
+            g_snprintf(buf[i], sizeof buf[i], "%02d", page.clk_month);
+        else if (role == 'D')
+            g_snprintf(buf[i], sizeof buf[i], "%02d", page.clk_day);
+        else if (role == 'h')
+            g_snprintf(buf[i], sizeof buf[i], "%02d", h24 ? page.clk_hour : ((page.clk_hour % 12) ? page.clk_hour % 12 : 12));
+        else if (role == 'm')
+            g_snprintf(buf[i], sizeof buf[i], "%02d", page.clk_min);
+        else
+            g_snprintf(buf[i], sizeof buf[i], "%s", page.clk_hour < 12 ? tr("sysconf_plugin/msg_am", "AM") : tr("sysconf_plugin/msg_pm", "PM"));
+        fw[i] = text_get(buf[i], px, 0, 1, ALIGN_LEFT)->w + S(26);
+    }
+    const char *sep[5] = {"/", "/", "", ":", ""};
+    float gap[5] = {S(18), S(18), S(60), S(18), S(24)};
+    float total = 0;
+    for (int i = 0; i < n; i++) {
+        total += fw[i];
+        if (i + 1 < n)
+            total += gap[i];
+    }
+    float x = view.w / 2 - total / 2, cy = view.h / 2;
+    for (int i = 0; i < n; i++) {
+        float cx = x + fw[i] / 2;
+        bool on = i == page.clk_field;
+        text_draw_ex(buf[i], px, 1, cx, cy, 0, ALIGN_CENTER,
+                     WHITE(a * (on ? 1.0f : 0.62f)), on ? draw_glow(page.moved) : 0);
+        draw_hit(HIT_BUTTON, i, x, cy - S(42), fw[i], S(84));
+        if (on) {
+            float ay = S(58);
+            draw_clock_arrow(cx, cy - ay, true, a);
+            draw_clock_arrow(cx, cy + ay, false, a);
+            draw_hit(HIT_BUTTON, 100, x, cy - ay - S(26), fw[i], S(52));
+            draw_hit(HIT_BUTTON, 101, x, cy + ay - S(26), fw[i], S(52));
+        }
+        x += fw[i];
+        if (i + 1 < n) {
+            if (sep[i][0])
+                text_draw(sep[i], px, x + gap[i] / 2, cy, 0, ALIGN_CENTER, WHITE(a * 0.65f));
+            x += gap[i];
+        }
+    }
+    draw_hint(M.HINT_X1, B_CROSS, enter_text(), a);
+    draw_hint(M.HINT_X2, B_CIRCLE, back_text(), a);
+}
+
 void page_draw(float a)
 {
     a *= smooth01(page.show.x);
@@ -356,6 +428,8 @@ void page_draw(float a)
         draw_select(a);
     else if (page.kind == PAGE_CHOICE)
         draw_choice(a);
+    else if (page.kind == PAGE_CLOCK)
+        draw_clock(a);
     else
         draw_progress(a);
 }

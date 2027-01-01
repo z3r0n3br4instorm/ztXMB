@@ -1,6 +1,10 @@
 /* Sound Settings: volume and output device (wpctl), key tone, start-up sound. */
+#include "anim.h"
 #include "audio.h"
+#include "gfx.h"
 #include "settings.h"
+#include "text.h"
+#include "util.h"
 #ifdef __APPLE__
 #include "sound_mac.h"
 #endif
@@ -17,6 +21,8 @@ static struct {
     GPtrArray *sinks;
     int want;       /* volume still to be sent, -1 = none */
     bool sending;
+    double vol_toast_at;
+    char *vol_toast;
 } A = {.want = -1};
 
 static void sink_free(void *p)
@@ -159,6 +165,43 @@ static void set_volume(const char *arg, int v)
     ui_rebuild("set:sound");
     if (!A.sending)
         send_volume();
+}
+
+void sound_step_volume(int delta)
+{
+    if (!have_program("wpctl"))
+        return;
+    if (A.known) {
+        int v = CLAMP(A.volume + delta, 0, 100);
+        set_volume(NULL, v);
+        g_free(A.vol_toast);
+        A.vol_toast = g_strdup_printf("Volume: %d%%", v);
+        A.vol_toast_at = app.now;
+    } else {
+        char arg[16];
+        g_snprintf(arg, sizeof arg, "%d%%%c", abs(delta), delta >= 0 ? '+' : '-');
+        proc_change(ARGV("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", arg), 4000,
+                    volume_sent, NULL);
+    }
+}
+
+bool sound_volume_active(void)
+{
+    return A.vol_toast && app.now - A.vol_toast_at < 2.2;
+}
+
+void sound_volume_draw(int w, int h, float s)
+{
+    (void)h;
+    if (!sound_volume_active())
+        return;
+    float ta = smooth01((float)(2.2 - (app.now - A.vol_toast_at)) / 0.4f);
+    float px = 20.0f * s;
+    const Text *vt = text_get(A.vol_toast, px, 0, 1, ALIGN_CENTER);
+    float bw = vt->w + 44.0f * s, bh = 44.0f * s;
+    float bx = (w - bw) * 0.5f, by = 44.0f * s;
+    gfx_rect(bx, by, bw, bh, (Color){0.06f, 0.07f, 0.09f, 0.72f * ta});
+    text_draw(A.vol_toast, px, w * 0.5f, by + bh * 0.5f, 0, ALIGN_CENTER, WHITE(0.95f * ta));
 }
 
 static void changed(bool ok, const char *out, void *u)

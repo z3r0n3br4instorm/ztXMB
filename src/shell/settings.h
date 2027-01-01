@@ -13,6 +13,9 @@ Item *set_row(Level *l, const char *key, const char *title, const char *info, co
               void (*activate)(Item *));
 
 void sound_refresh(void);              /* reads volume and sinks */
+void sound_step_volume(int delta);     /* adjusts system volume by delta% */
+bool sound_volume_active(void);        /* top-center volume pill visible */
+void sound_volume_draw(int w, int h, float s);
 void sound_populate(Level *l);
 bool sound_available(void);
 void display_populate(Level *l);
@@ -41,6 +44,7 @@ typedef struct {
     char *earth_view;
     bool visualizer_auto;   /* switch to visualizer whenever MPRIS music is playing */
     bool visualizer_auto_earth; /* false = Canyon, true = Earth */
+    float overlay_alpha;    /* overlay background opacity over a running app */
 } Theme;
 extern Theme theme;
 void theme_load(void);

@@ -1,4 +1,5 @@
 #include "status.h"
+#include "app.h"
 #include "util.h"
 #include <stdlib.h>
 #include <string.h>
@@ -69,6 +70,119 @@ void status_poll(void)
     poll_net();
 }
 #endif
+
+static GTimeZone *cached_tz;
+static char *cached_tz_id;
+
+static GTimeZone *active_tz(void)
+{
+    if (!cached_tz) {
+        char *cfg = config_str("timezone", "");
+        if (cfg && *cfg)
+            cached_tz = g_time_zone_new_identifier(cfg);
+        if (!cached_tz)
+            cached_tz = g_time_zone_new_local();
+        g_free(cached_tz_id);
+        cached_tz_id = g_strdup(g_time_zone_get_identifier(cached_tz));
+        g_free(cfg);
+    }
+    return cached_tz;
+}
+
+static int64_t config_time_offset(void)
+{
+    char *s = config_str("time_offset", "0");
+    int64_t off = s ? (int64_t)g_ascii_strtoll(s, NULL, 10) : 0;
+    g_free(s);
+    return off;
+}
+
+static int dst_delta_for(bool tz_dst, int mode)
+{
+    if (mode == 1 && !tz_dst)
+        return 3600;
+    if (mode == 0 && tz_dst)
+        return -3600;
+    return 0;
+}
+
+int status_dst_mode(void)
+{
+    int m = config_int("dst_mode", -1);
+    return (m == 0 || m == 1) ? m : -1;
+}
+
+GDateTime *status_now(void)
+{
+    time_t base = time(NULL) + (app.has_time_override ? app.time_offset : config_time_offset());
+    GTimeZone *tz = active_tz();
+    GDateTime *utc = g_date_time_new_from_unix_utc(base);
+    GDateTime *local = g_date_time_to_timezone(utc, tz);
+    g_date_time_unref(utc);
+    int delta = dst_delta_for(g_date_time_is_daylight_savings(local), status_dst_mode());
+    if (delta) {
+        GDateTime *shifted = g_date_time_add_seconds(local, delta);
+        g_date_time_unref(local);
+        local = shifted;
+    }
+    return local;
+}
+
+const char *status_timezone_id(void)
+{
+    active_tz();
+    return cached_tz_id ? cached_tz_id : "";
+}
+
+void status_set_timezone(const char *tz_id)
+{
+    config_set_str("timezone", tz_id ? tz_id : "");
+    g_clear_pointer(&cached_tz, g_time_zone_unref);
+    g_clear_pointer(&cached_tz_id, g_free);
+    active_tz();
+}
+
+bool status_is_dst(void)
+{
+    int mode = status_dst_mode();
+    if (mode == 0)
+        return false;
+    if (mode == 1)
+        return true;
+    GDateTime *now = status_now();
+    bool dst = g_date_time_is_daylight_savings(now);
+    g_date_time_unref(now);
+    return dst;
+}
+
+void status_set_dst_mode(int mode)
+{
+    config_set_int("dst_mode", mode == 1 ? 1 : mode == 0 ? 0 : -1);
+}
+
+void status_set_datetime(int year, int month, int day, int hour, int minute)
+{
+    GTimeZone *tz = active_tz();
+    GDateTime *dt = g_date_time_new(tz, year, month, day, hour, minute, 0);
+    if (!dt)
+        return;
+    int delta = dst_delta_for(g_date_time_is_daylight_savings(dt), status_dst_mode());
+    int64_t target_utc = (int64_t)g_date_time_to_unix(dt) - delta;
+    g_date_time_unref(dt);
+    int64_t off = target_utc - (int64_t)time(NULL);
+    char buf[32];
+    g_snprintf(buf, sizeof buf, "%" G_GINT64_FORMAT, off);
+    config_set_str("time_offset", buf);
+    app.has_time_override = false;
+    app.time_offset = 0;
+}
+
+void status_reset_time(void)
+{
+    config_set_str("time_offset", "0");
+    app.has_time_override = false;
+    app.time_offset = 0;
+}
 
 const char *status_date_order(void)
 {

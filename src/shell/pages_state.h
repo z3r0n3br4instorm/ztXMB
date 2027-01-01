@@ -4,7 +4,7 @@
 #include "anim.h"
 #include "pages.h"
 
-typedef enum { PAGE_SELECT, PAGE_CHOICE, PAGE_PROGRESS, PAGE_TEXT } PageKind;
+typedef enum { PAGE_SELECT, PAGE_CHOICE, PAGE_PROGRESS, PAGE_TEXT, PAGE_CLOCK } PageKind;
 enum { SELECT_ALL, SELECT_NONE, SELECT_OK, SELECT_BUTTONS };
 
 /* The keyboard: rows of ten characters, a column of keys, the space bar. */
@@ -45,6 +45,10 @@ typedef struct {
     GPtrArray *search_hits; /* DesktopApp* pointers (borrowed from apps_all()) */
     int search_sel;
     TextDone text_done;
+    /* clock picker */
+    int clk_year, clk_month, clk_day, clk_hour, clk_min; /* hour in 0..23 */
+    int clk_field;
+    ClockDone clock_done;
 } Page;
 
 extern Page page;

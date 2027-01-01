@@ -5,6 +5,7 @@
 #include "notify.h"
 #include "pages.h"
 #include "scene.h"
+#include "settings.h"
 #include "ui_state.h"
 #include "util.h"
 #include "wave.h"
@@ -440,6 +441,18 @@ static bool key_send(uint32_t key, bool repeat)
                 wake_soon();
                 return true;
             }
+        }
+        if (app.mode != MODE_HIDDEN &&
+            (k == XKB_KEY_plus || k == XKB_KEY_equal || k == XKB_KEY_KP_Add)) {
+            sound_step_volume(5);
+            wake_soon();
+            return true;
+        }
+        if (app.mode != MODE_HIDDEN &&
+            (k == XKB_KEY_minus || k == XKB_KEY_KP_Subtract)) {
+            sound_step_volume(-5);
+            wake_soon();
+            return true;
         }
         if (b != B_NONE)
             scene_button(b, repeat);

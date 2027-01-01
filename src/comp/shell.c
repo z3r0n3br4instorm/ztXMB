@@ -137,7 +137,18 @@ static void handle_set_display(struct wl_client *c, struct wl_resource *r,
 }
 
 static bool same_id(const char *a, const char *b) {
-	return a && *a && b && !strcasecmp(a, b);
+	return a && *a && b && *b && !strcasecmp(a, b);
+}
+
+static bool same_desktop_id(const char *aid, const char *id) {
+	if (same_id(aid, id))
+		return true;
+	if (!aid || !*aid || !id || !*id)
+		return false;
+	const char *dot = strrchr(id, '.');
+	if (!dot || strlen(dot + 1) < 2)
+		return false;
+	return !strcasecmp(aid, dot + 1);
 }
 
 /* Only whole ids count: a title, or part of one, may name any other app. */
@@ -147,7 +158,7 @@ static void handle_focus_matching(struct wl_client *c, struct wl_resource *r,
 	struct server *s = wl_resource_get_user_data(r);
 	struct app *match = NULL, *a;
 	wl_list_for_each(a, &s->apps, link) {
-		if (a->mapped && (same_id(app_id(a), wm_class) || same_id(app_id(a), id))) {
+		if (a->mapped && (same_id(app_id(a), wm_class) || same_desktop_id(app_id(a), id))) {
 			match = a;
 			break;
 		}

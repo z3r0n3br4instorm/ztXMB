@@ -29,6 +29,7 @@ typedef struct {
     bool dry_run;        /* never run a command that changes anything */
     bool run_tools;      /* ... but zrn-drives, zrn-games and zrn-files do run: tests with stand-ins */
     int64_t time_offset; /* --time: seconds added to the wall clock */
+    bool has_time_override;
 
     Mode mode;
     bool have_manager;   /* zrn_xmb_manager_v1 is there */

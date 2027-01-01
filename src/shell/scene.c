@@ -8,6 +8,7 @@
 #include "gameboot.h"
 #include "games.h"
 #include "gamepad.h"
+#include "impose.h"
 #include "media.h"
 #include "metrics.h"
 #include "notify.h"
@@ -65,7 +66,7 @@ static gboolean every_second(void *unused)
 
 static void look_at(WaveLook *k, int w, int h)
 {
-    GDateTime *t = g_date_time_new_from_unix_local(app_walltime());
+    GDateTime *t = status_now();
     int month = theme.month ? theme.month : g_date_time_get_month(t);
     k->month = wave_month(month, theme.month ? 1 : g_date_time_get_day_of_month(t));
     int hour = g_date_time_get_hour(t), minute = g_date_time_get_minute(t);
@@ -146,6 +147,8 @@ void app_set_mode(Mode mode)
     app.mode = mode;
     if (mode != MODE_HIDDEN)
         status_poll();
+    if (mode == MODE_HIDDEN)
+        impose_close();
     if (mode == MODE_OVERLAY && old == MODE_HIDDEN) {
         padmap_pause(true);
         /* The running program is at the top of the Game column; an open folder stays open. */
@@ -198,7 +201,7 @@ void app_state_changed(unsigned running, const char *id, const char *title)
 
 bool scene_visible(void)
 {
-    return app.mode != MODE_HIDDEN || !spring_done(&ui.visible) || ui.visible.x > 0.004f || notify_active();
+    return app.mode != MODE_HIDDEN || !spring_done(&ui.visible) || ui.visible.x > 0.004f || notify_active() || sound_volume_active() || impose_active();
 }
 
 void scene_step(double now)
@@ -226,14 +229,17 @@ void scene_draw(int w, int h, bool menu)
     glClear(GL_COLOR_BUFFER_BIT);
     gfx_begin(w, h);
     float shown = ui.visible.x; /* fades out when an app takes over */
+    float base_alpha = theme.overlay_alpha;
     WaveLook k = {.fade = boot_background()};
-    k.alpha = lerpf(M.OVERLAY_ALPHA * shown, 1, cover.x);
+    k.alpha = lerpf(base_alpha * shown, 1, cover.x);
     if (k.alpha > 0.004f) {
         look_at(&k, w, h);
         gameboot_presets(k.start);
         k.booting = boot_presets(k.boot);
-        if (app.mode != MODE_HOME || cover.x < 1)
-            k.fade *= lerpf(0.55f, 1, cover.x); /* darker, so that text stays readable */
+        if (app.mode != MODE_HOME || cover.x < 1) {
+            float dim = lerpf(0.55f, 1.0f, smooth01((base_alpha - 0.74f) / 0.26f));
+            k.fade *= lerpf(dim, 1, cover.x); /* darker when translucent, so text stays readable */
+        }
         wave_draw(w, h, wave_time, &k);
         if (menu)
             boot_drawn();
@@ -257,6 +263,10 @@ void scene_button(int b, bool repeat)
         swallowed = boot_locked();
     if (swallowed || boot_locked())
         return;
+    if (impose_active()) {
+        impose_button(b);
+        return;
+    }
     ui_button(b, repeat);
 }
 

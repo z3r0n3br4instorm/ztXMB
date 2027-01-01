@@ -61,6 +61,11 @@ typedef enum {
 bool page_wants_text(void);     /* a keyboard types into it */
 void page_type(EditKey k, const char *text);
 
+/* ---- date and time picker (native PS3 Clock widget) ---- */
+typedef void (*ClockDone)(int year, int month, int day, int hour, int minute);
+void clock_show(const char *title, int year, int month, int day, int hour, int minute,
+                ClockDone done);
+
 /* ---- for ui.c ---- */
 void page_button(Button b, bool repeat);
 void page_click(int kind, int index);

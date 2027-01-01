@@ -138,6 +138,18 @@ static struct {
 bool setup_running(void) { return su.on; }
 bool setup_possible(void) { return have_program(TOOL); }
 
+int setup_zone_count(void) { return (int)G_N_ELEMENTS(zones); }
+const char *setup_zone_id(int i)
+{
+    return i >= 0 && i < (int)G_N_ELEMENTS(zones) ? zones[i].zone : NULL;
+}
+const char *setup_zone_label(int i)
+{
+    if (i < 0 || i >= (int)G_N_ELEMENTS(zones))
+        return NULL;
+    return zones[i].name ? zones[i].name : tr(zones[i].id, zones[i].zone);
+}
+
 static void set(char **at, const char *to)
 {
     if (*at == to)

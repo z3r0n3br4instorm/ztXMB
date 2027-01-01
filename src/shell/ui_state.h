@@ -37,7 +37,7 @@ typedef struct {
     int sel;           /* confirm: 0 = yes, 1 = no */
     int scroll;
     bool open;
-    double opened;
+    double opened, moved;
     Spring show;
     PanelFn fn;
     int num;

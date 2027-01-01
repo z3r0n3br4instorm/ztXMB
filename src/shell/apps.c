@@ -277,6 +277,7 @@ static void pending_launch_free(PendingLaunch *p)
     g_free(p->copy.path);
     g_free(p->copy.file);
     g_free(p->copy.categories);
+    g_free(p->copy.wm_class);
     g_free(p);
 }
 
@@ -293,14 +294,21 @@ static void on_focus_reply(bool found, void *user)
 }
 
 /* The app_id its windows have when the entry does not say: the program's name.
- * Not with arguments, which may be all that tells two entries apart ("steam
- * steam://rungameid/1", "flatpak run ..."), nor in a terminal. */
+ * Allow option flags (e.g. --no-sandbox), but reject positional arguments that
+ * may tell two entries apart ("steam steam://rungameid/1", "flatpak run ..."). */
 static char *guess_class(const DesktopApp *a)
 {
-    if (a->wm_class || a->terminal)
+    if (a->wm_class && *a->wm_class)
         return g_strdup(a->wm_class);
+    if (a->terminal)
+        return NULL;
     char **argv = desktop_exec_argv(a, NULL);
-    char *base = argv && argv[0] && !argv[1] ? g_path_get_basename(argv[0]) : NULL;
+    bool flags_only = argv && argv[0];
+    for (int i = 1; flags_only && argv[i]; i++) {
+        if (argv[i][0] != '-')
+            flags_only = false;
+    }
+    char *base = flags_only ? g_path_get_basename(argv[0]) : NULL;
     g_strfreev(argv);
     return base;
 }
@@ -320,6 +328,7 @@ static void start_app(const DesktopApp *a)
         p->copy.path = g_strdup(a->path);
         p->copy.file = g_strdup(a->file);
         p->copy.categories = g_strdup(a->categories);
+        p->copy.wm_class = g_strdup(a->wm_class);
         p->copy.terminal = a->terminal;
         p->copy.browser = a->browser;
         p->copy.picture = a->picture;

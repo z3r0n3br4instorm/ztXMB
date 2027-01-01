@@ -39,6 +39,15 @@ void theme_load(void)
     char *auto_kind = config_str("visualizer_auto_kind", "canyon");
     theme.visualizer_auto_earth = !g_strcmp0(auto_kind, "earth");
     g_free(auto_kind);
+    char *op_mode = config_str("overlay_opacity_mode", "default");
+    int op_custom = CLAMP(config_int("overlay_opacity_custom", (int)(M.OVERLAY_ALPHA * 100.0f + 0.5f)), 0, 100);
+    if (!g_strcmp0(op_mode, "opaque"))
+        theme.overlay_alpha = 1.0f;
+    else if (!g_strcmp0(op_mode, "custom"))
+        theme.overlay_alpha = op_custom / 100.0f;
+    else
+        theme.overlay_alpha = M.OVERLAY_ALPHA;
+    g_free(op_mode);
     theme.background = BG_WAVE;
     const char *env_wave = g_getenv("ZRN_XMB_WAVE");
     if (!g_strcmp0(env_wave, "earth") || !g_strcmp0(bg, "earth"))
@@ -220,6 +229,41 @@ static void act_earth_view(Item *it)
     panel_show();
 }
 
+static void set_opacity_custom(const char *arg, int v)
+{
+    (void)arg;
+    config_set_str("overlay_opacity_mode", "custom");
+    config_set_int("overlay_opacity_custom", CLAMP(v, 0, 100));
+    theme_load();
+    ui_rebuild("set:theme");
+}
+
+static void set_opacity_mode(const char *mode, int n)
+{
+    (void)n;
+    config_set_str("overlay_opacity_mode", mode);
+    theme_load();
+    ui_rebuild("set:theme");
+    if (!g_strcmp0(mode, "custom")) {
+        int v = CLAMP(config_int("overlay_opacity_custom", (int)(M.OVERLAY_ALPHA * 100.0f + 0.5f)), 0, 100);
+        panel_slider("Translucency", NULL, v, 0, 5, set_opacity_custom);
+    }
+}
+
+static void act_opacity(Item *it)
+{
+    char *mode = config_str("overlay_opacity_mode", "default");
+    int custom = CLAMP(config_int("overlay_opacity_custom", (int)(M.OVERLAY_ALPHA * 100.0f + 0.5f)), 0, 100);
+    char custom_label[48];
+    g_snprintf(custom_label, sizeof custom_label, "Custom (%d%%)", custom);
+    panel_begin(it->title);
+    panel_add("Default (74%)", !g_strcmp0(mode, "default"), set_opacity_mode, "default", 0);
+    panel_add("Opaque (100%)", !g_strcmp0(mode, "opaque"), set_opacity_mode, "opaque", 0);
+    panel_add(custom_label, !g_strcmp0(mode, "custom"), set_opacity_mode, "custom", 0);
+    panel_show();
+    g_free(mode);
+}
+
 void theme_populate(Level *l)
 {
     char *c = config_str("colour", "original");
@@ -256,6 +300,18 @@ void theme_populate(Level *l)
     set_row(l, "visualizer_auto", "Visualizer Auto",
             "Automatically switch to a music visualizer when music is playing.",
             auto_val, act_visualizer_auto);
+    char *op_mode = config_str("overlay_opacity_mode", "default");
+    char op_val[48];
+    if (!g_strcmp0(op_mode, "opaque"))
+        g_strlcpy(op_val, "Opaque (100%)", sizeof op_val);
+    else if (!g_strcmp0(op_mode, "custom"))
+        g_snprintf(op_val, sizeof op_val, "Custom (%d%%)", (int)(theme.overlay_alpha * 100.0f + 0.5f));
+    else
+        g_strlcpy(op_val, "Default (74%)", sizeof op_val);
+    set_row(l, "overlay_opacity", "Translucency",
+            "Sets the background opacity of the XMB overlay over running apps.",
+            op_val, act_opacity);
+    g_free(op_mode);
     g_free(base);
     g_free(c);
 }
