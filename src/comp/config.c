@@ -3,17 +3,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <unistd.h>
 
 #include "server.h"
 
 static const struct { const char *key, *def; } commands[CMD_COUNT] = {
 	[CMD_VOLUME_UP] = {"volume_up",
-		"wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"},
+		"wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+ 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ +5%"},
 	[CMD_VOLUME_DOWN] = {"volume_down",
-		"wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"},
-	[CMD_MUTE] = {"mute", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"},
+		"wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ -5%"},
+	[CMD_MUTE] = {"mute",
+		"wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle 2>/dev/null || pactl set-sink-mute @DEFAULT_SINK@ toggle"},
 	[CMD_MIC_MUTE] = {"mic_mute",
-		"wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"},
+		"wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle 2>/dev/null || pactl set-source-mute @DEFAULT_SOURCE@ toggle"},
 	[CMD_BRIGHTNESS_UP] = {"brightness_up", "brightnessctl set 5%+"},
 	[CMD_BRIGHTNESS_DOWN] = {"brightness_down",
 		"brightnessctl --min-value=1 set 5%-"},
@@ -96,13 +99,63 @@ static bool load_file(struct config *c, const char *path) {
 	return true;
 }
 
+static bool is_standalone_pulse(void) {
+	FILE *fp = popen("LC_ALL=C pactl info 2>/dev/null", "r");
+	if (!fp) {
+		return false;
+	}
+	char line[256];
+	bool pa = false;
+	while (fgets(line, sizeof(line), fp)) {
+		if (strncmp(line, "Server Name:", 12) == 0) {
+			pa = strcasecmp(trim(line + 12), "pulseaudio") == 0;
+			break;
+		}
+	}
+	pclose(fp);
+	return pa;
+}
+
+static bool have_cmd(const char *name) {
+	const char *path = getenv("PATH");
+	if (!path) {
+		return false;
+	}
+	char *copy = strdup(path);
+	if (!copy) {
+		return false;
+	}
+	bool found = false;
+	for (char *dir = strtok(copy, ":"); dir; dir = strtok(NULL, ":")) {
+		char buf[4096];
+		snprintf(buf, sizeof(buf), "%s/%s", dir, name);
+		if (access(buf, X_OK) == 0) {
+			found = true;
+			break;
+		}
+	}
+	free(copy);
+	return found;
+}
+
 void config_load(struct config *c, const char *path) {
 	*c = (struct config){
 		.tap = true, .natural_scroll = true,
 		.repeat_rate = 25, .repeat_delay = 600, .cursor_hide_ms = 3000,
 	};
+	bool use_pa = is_standalone_pulse() || (!have_cmd("wpctl") && have_cmd("pactl"));
 	for (int i = 0; i < CMD_COUNT; i++) {
 		c->cmd[i] = strdup(commands[i].def);
+	}
+	if (use_pa) {
+		free(c->cmd[CMD_VOLUME_UP]);
+		free(c->cmd[CMD_VOLUME_DOWN]);
+		free(c->cmd[CMD_MUTE]);
+		free(c->cmd[CMD_MIC_MUTE]);
+		c->cmd[CMD_VOLUME_UP] = strdup("pactl set-sink-volume @DEFAULT_SINK@ +5%");
+		c->cmd[CMD_VOLUME_DOWN] = strdup("pactl set-sink-volume @DEFAULT_SINK@ -5%");
+		c->cmd[CMD_MUTE] = strdup("pactl set-sink-mute @DEFAULT_SINK@ toggle");
+		c->cmd[CMD_MIC_MUTE] = strdup("pactl set-source-mute @DEFAULT_SOURCE@ toggle");
 	}
 	if (path) {
 		if (!load_file(c, path)) {

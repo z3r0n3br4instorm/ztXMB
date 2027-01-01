@@ -12,5 +12,6 @@ void audio_play(Sound s);
 bool audio_ready(void);          /* the server has accepted the stream */
 void audio_hold(bool on);        /* keep the sound card awake with silence */
 void audio_boot_stop(float fade_s);
+bool audio_is_standalone_pulse(void); /* true only when pactl reports exact "pulseaudio" */
 void audio_shutdown(void);
 #endif

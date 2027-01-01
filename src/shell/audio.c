@@ -7,12 +7,15 @@
 #else
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
+#ifdef HAVE_PULSE
+#include <pulse/simple.h>
+#endif
 #endif
 
 #define RATE 48000
 #define VOICES 8
-#define RETRY_MS 500
-#define TRIES 6           /* about 3 s: PipeWire may start after us */
+#define RETRY_MS 300
+#define TRIES 4           /* ~1.2 s before falling back to PulseAudio */
 
 typedef struct { float *data; int frames; } Clip;   /* interleaved stereo */
 
@@ -35,6 +38,15 @@ static struct {
     struct pw_thread_loop *loop;
     struct pw_stream *stream;
     int tries;
+#ifdef HAVE_PULSE
+    pa_simple *pa;
+    GThread *pa_thread;
+    GMutex pa_lock;
+    GCond pa_cond;
+    bool use_pa;
+    int pa_stop;
+    int pa_quiet;
+#endif
 #endif
 } A;
 
@@ -285,25 +297,126 @@ static bool try_connect(void)
                              PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS, params, 1) == 0;
 }
 
+#ifdef HAVE_PULSE
+static void *pa_thread_fn(void *unused)
+{
+    (void)unused;
+    float buf[512 * 2];
+    while (!g_atomic_int_get(&A.pa_stop)) {
+        g_mutex_lock(&A.pa_lock);
+        while (!g_atomic_int_get(&A.pa_stop) && A.pa_quiet > 2 * RATE &&
+               !g_atomic_int_get(&A.hold) && !g_atomic_int_get(&A.requests))
+            g_cond_wait(&A.pa_cond, &A.pa_lock);
+        g_mutex_unlock(&A.pa_lock);
+        if (g_atomic_int_get(&A.pa_stop))
+            break;
+        bool any = mix(buf, 512);
+        int err = 0;
+        if (pa_simple_write(A.pa, buf, sizeof buf, &err) < 0)
+            break;
+        A.pa_quiet = any ? 0 : A.pa_quiet + 512;
+    }
+    g_atomic_int_set(&A.streaming, 0);
+    return NULL;
+}
+
+static bool try_pulse(void)
+{
+    static const pa_sample_spec ss = {
+        .format = PA_SAMPLE_FLOAT32LE, .rate = RATE, .channels = 2};
+    static const pa_buffer_attr attr = {
+        .maxlength = (uint32_t)-1,
+        .tlength = 512 * 2 * sizeof(float),
+        .prebuf = (uint32_t)-1,
+        .minreq = (uint32_t)-1,
+        .fragsize = (uint32_t)-1,
+    };
+    int err = 0;
+    A.pa = pa_simple_new(NULL, "XMB", PA_STREAM_PLAYBACK, NULL, "zrn-xmb-shell",
+                         &ss, NULL, &attr, &err);
+    if (!A.pa)
+        return false;
+    g_mutex_init(&A.pa_lock);
+    g_cond_init(&A.pa_cond);
+    A.pa_quiet = 0;
+    A.use_pa = true;
+    g_atomic_int_set(&A.streaming, 1);
+    A.pa_thread = g_thread_new("audio-pulse", pa_thread_fn, NULL);
+    return true;
+}
+#endif
+
+bool audio_is_standalone_pulse(void)
+{
+#ifdef __APPLE__
+    return false;
+#else
+    static gsize once;
+    static bool standalone;
+    if (g_once_init_enter(&once)) {
+        bool hit = false;
+        if (have_program("pactl")) {
+            char **env = g_environ_setenv(g_get_environ(), "LC_ALL", "C.UTF-8", TRUE);
+            char *argv[] = {"pactl", "info", NULL};
+            char *out = NULL;
+            int status = 0;
+            if (g_spawn_sync(NULL, argv, env,
+                             G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL,
+                             NULL, NULL, &out, NULL, &status, NULL) &&
+                g_spawn_check_wait_status(status, NULL) && out) {
+                char **lines = g_strsplit(out, "\n", -1);
+                for (char **l = lines; *l; l++) {
+                    if (g_str_has_prefix(*l, "Server Name:")) {
+                        char *val = g_strstrip(g_strdup(*l + 12));
+                        hit = g_ascii_strcasecmp(val, "pulseaudio") == 0;
+                        g_free(val);
+                        break;
+                    }
+                }
+                g_strfreev(lines);
+            }
+            g_free(out);
+            g_strfreev(env);
+        }
+        standalone = hit;
+        g_once_init_leave(&once, 1);
+    }
+    return standalone;
+#endif
+}
+
 /* Connecting may block for a moment, so it has a thread of its own. */
 static void *connect_thread(void *unused)
 {
     (void)unused;
+#ifdef HAVE_PULSE
+    if (audio_is_standalone_pulse() && try_pulse())
+        return NULL;
+#endif
     pw_init(NULL, NULL);
     A.loop = pw_thread_loop_new("zrn-xmb-audio", NULL);
-    if (!A.loop || pw_thread_loop_start(A.loop) < 0)
-        return NULL;
-    for (A.tries = 0; A.tries < TRIES; A.tries++) {
-        pw_thread_loop_lock(A.loop);
-        bool ok = try_connect();
-        pw_thread_loop_unlock(A.loop);
-        for (int i = 0; ok && i < 10 && !g_atomic_int_get(&A.streaming); i++)
-            g_usleep(RETRY_MS * 100);
-        if (g_atomic_int_get(&A.streaming))
-            return NULL;
-        if (!ok)
-            g_usleep(RETRY_MS * 1000);
+    if (A.loop && pw_thread_loop_start(A.loop) >= 0) {
+        for (A.tries = 0; A.tries < TRIES; A.tries++) {
+            pw_thread_loop_lock(A.loop);
+            bool ok = try_connect();
+            pw_thread_loop_unlock(A.loop);
+            for (int i = 0; ok && i < 10 && !g_atomic_int_get(&A.streaming); i++)
+                g_usleep(RETRY_MS * 100);
+            if (g_atomic_int_get(&A.streaming))
+                return NULL;
+            if (!ok)
+                g_usleep(RETRY_MS * 1000);
+        }
+        pw_thread_loop_stop(A.loop);
+        if (A.stream)
+            pw_stream_destroy(A.stream);
+        pw_thread_loop_destroy(A.loop);
+        A.stream = NULL;
+        A.loop = NULL;
     }
+#ifdef HAVE_PULSE
+    try_pulse();
+#endif
     return NULL;
 }
 
@@ -392,7 +505,17 @@ void audio_play(Sound s)
     g_atomic_int_set(&A.quiet, 0);
     sound_open();
 #else
-    pw_loop_invoke(pw_thread_loop_get_loop(A.loop), wake, 0, NULL, 0, false, NULL);
+#ifdef HAVE_PULSE
+    if (A.use_pa) {
+        g_mutex_lock(&A.pa_lock);
+        A.pa_quiet = 0;
+        g_cond_signal(&A.pa_cond);
+        g_mutex_unlock(&A.pa_lock);
+        return;
+    }
+#endif
+    if (A.loop)
+        pw_loop_invoke(pw_thread_loop_get_loop(A.loop), wake, 0, NULL, 0, false, NULL);
 #endif
 }
 
@@ -411,6 +534,23 @@ void audio_shutdown(void)
         SDL_DestroyAudioStream(A.stream);
     A.stream = NULL;
 #else
+#ifdef HAVE_PULSE
+    if (A.use_pa) {
+        g_atomic_int_set(&A.pa_stop, 1);
+        g_mutex_lock(&A.pa_lock);
+        g_cond_signal(&A.pa_cond);
+        g_mutex_unlock(&A.pa_lock);
+        if (A.pa_thread)
+            g_thread_join(A.pa_thread);
+        if (A.pa)
+            pa_simple_free(A.pa);
+        g_cond_clear(&A.pa_cond);
+        g_mutex_clear(&A.pa_lock);
+        A.pa = NULL;
+        A.pa_thread = NULL;
+        return;
+    }
+#endif
     if (A.loop && g_atomic_int_get(&A.streaming)) {
         pw_thread_loop_stop(A.loop);
         pw_stream_destroy(A.stream);

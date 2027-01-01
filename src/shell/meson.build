@@ -66,6 +66,13 @@ if systemd.found()
   shell_deps += systemd
   shell_args += '-DHAVE_SYSTEMD'
 endif
+if not shell_mac
+  pulse = dependency('libpulse-simple', required: false)
+  if pulse.found()
+    shell_deps += pulse
+    shell_args += '-DHAVE_PULSE'
+  endif
+endif
 
 if not shell_mac
 shell_scanner = find_program(dependency('wayland-scanner', native: true).get_variable('wayland_scanner'))
