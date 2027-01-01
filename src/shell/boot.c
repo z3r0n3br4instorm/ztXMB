@@ -45,7 +45,12 @@ void boot_init(bool play)
     int sound = config_int("boot_sound", 1);
     B.chime = play && sound;
     audio_hold(B.chime); /* an HDMI link needs a moment to wake up: silence until then */
-    B.sound = sound == 2 ? SND_BOOT_OLD : SND_BOOT;
+    bool is090 = xmb_theme_is_090();
+    B.sound = sound == 2 ? SND_BOOT_OLD
+            : sound == 3 ? SND_BOOT
+            : sound == 4 ? SND_BOOT_090
+            : is090      ? SND_BOOT_090
+                         : SND_BOOT;
     B.logo = play && asset_tex("boot.logo") != NULL;
     if (!B.logo)
         return;
@@ -131,9 +136,20 @@ static double now(void) { return B.started ? app.now - B.t0 : 0; }
 
 static float since_skip(void) { return B.skipped < 0 ? 0 : (float)(app.now - B.skipped); }
 
+/* Active boot timings depend on xmb_theme (4.92 retail vs 0.90 OVsToD186Bw). */
+static float hour_at_s(void) { return xmb_theme_is_090() ? 5.2f : M.BOOT_HOUR_AT_S; }
+static float hour_s(void)    { return xmb_theme_is_090() ? 2.6f : M.BOOT_HOUR_S; }
+
 /* When the menu starts to show; input is unlocked at the same moment
  * [measured: xmb-spec.md 6]. No key skips the sequence. */
-static float menu_at(void) { return B.logo ? M.BOOT_MENU_S : B.play ? M.BOOT_SHORT_S : M.INTRO_MENU_AT_S; }
+static float menu_at(void)
+{
+    return B.logo ? (xmb_theme_is_090() ? 7.6f : M.BOOT_MENU_S)
+         : B.play ? M.BOOT_SHORT_S
+                  : M.INTRO_MENU_AT_S;
+}
+
+bool boot_started(void) { return B.started; }
 
 bool boot_locked(void)
 {
@@ -158,7 +174,7 @@ void boot_skip(void)
  * [measured: xmb-spec.md 6]. */
 static float out_of_black(float t)
 {
-    return 1 - powf(M.BOOT_BG_KEEP, 60 * CLAMP(t, 0, M.BOOT_HOUR_AT_S));
+    return 1 - powf(M.BOOT_BG_KEEP, 60 * CLAMP(t, 0, hour_at_s()));
 }
 
 float boot_background(void)
@@ -167,18 +183,50 @@ float boot_background(void)
         return 0;
     float at = B.play ? 0.6f : 0;
     float t = (float)now();
-    float v = B.logo ? lerpf(out_of_black(t), 1, smooth01((t - M.BOOT_HOUR_AT_S) / M.BOOT_HOUR_S)) : smooth01((t - at) / M.INTRO_BG_S);
+    float v = B.logo ? lerpf(out_of_black(t), 1, smooth01((t - hour_at_s()) / hour_s())) : smooth01((t - at) / M.INTRO_BG_S);
     return fmaxf(v, smooth01(since_skip() / 0.4f));
 }
 
-bool boot_presets(float mix[2])
+bool boot_presets(const char *presets[2], float weights[2])
 {
     float t = (float)now();
-    if (!B.logo || t > M.BOOT_HOUR_AT_S + M.BOOT_HOUR_S || since_skip() > 1)
+    if (!B.logo || t > hour_at_s() + hour_s() || since_skip() > 1)
         return false;
-    float skip = smooth01(since_skip() / 0.4f);
-    mix[0] = fmaxf(out_of_black(t), skip);
-    mix[1] = fmaxf(smooth01((t - M.BOOT_HOUR_AT_S) / M.BOOT_HOUR_S), skip);
+    if (!xmb_theme_is_090()) {
+        /* Retail 4.92: black -> coldboot1 -> coldboot2 -> hour */
+        float skip = smooth01(since_skip() / 0.4f);
+        float m0 = fmaxf(out_of_black(t), skip);
+        float m1 = fmaxf(smooth01((t - hour_at_s()) / hour_s()), skip);
+        float day = (1 - m1) * m0;
+        presets[0] = "coldboot1";
+        weights[0] = day < 1 ? 1 - m1 / (1 - day) : 0;
+        presets[1] = "coldboot2";
+        weights[1] = day;
+        return true;
+    }
+    /* anim_coldboot preset progression matched to OVsToD186Bw (t=0 at 31.00s):
+     * 0.0..3.0s: coldboot2 -> gameboot3 -> gameboot4 (FFDSHADER=2; gameboot3
+     *            sits at ~21% along coldboot2 -> gameboot4 for FFD PARAM 1/RGB)
+     * 3.0..5.2s: gameboot4 -> gameboot5 (blends ffd_shader2 -> ffd_shader1)
+     * 5.2..7.8s: NormalBG (gameboot5 -> clock) */
+    float keep = 1 - smooth01(since_skip() / 0.4f);
+    if (t < 3.0f) {
+        float s = smooth01(t / 3.0f);
+        const float split = 0.21f;
+        if (s < split) {
+            presets[0] = "coldboot2"; weights[0] = keep;
+            presets[1] = "gameboot3"; weights[1] = (s / split) * keep;
+        } else {
+            presets[0] = "gameboot3"; weights[0] = keep;
+            presets[1] = "gameboot4"; weights[1] = ((s - split) / (1.0f - split)) * keep;
+        }
+    } else if (t < hour_at_s()) {
+        presets[0] = "gameboot4"; weights[0] = keep;
+        presets[1] = "gameboot5"; weights[1] = smooth01((t - 3.0f) / (hour_at_s() - 3.0f)) * keep;
+    } else {
+        presets[0] = "gameboot5"; weights[0] = (1 - smooth01((t - hour_at_s()) / hour_s())) * keep;
+        presets[1] = NULL;        weights[1] = 0;
+    }
     return true;
 }
 
@@ -219,8 +267,13 @@ static void layer(const Tex *t, int w, int h, float alpha, bool lit, float lx, f
      * vertical field of view that covers exactly 4 units. */
     float unit = h / 4.0f, aspect = (float)w / h;
     float cx = (aspect > 1.5f ? 1.85f : 1.25f) * unit * 2 / w;
-    float pw = 2.56f * unit * 2 / w, ph = 1.28f * unit * 2 / h;
     float px = 2.0f / w, py = 2.0f / h; /* snap to whole pixels */
+    float rw = 2.56f * unit, rh = 1.28f * unit;
+    if (xmb_theme_is_090() && fabsf(rw - t->w) < 12.0f && fabsf(rh - t->h) < 12.0f) {
+        rw = (float)t->w; /* exact 1:1 texel mapping at 1080p (700x350 vs 691.2x345.6) */
+        rh = (float)t->h;
+    }
+    float pw = roundf(rw) * px, ph = roundf(rh) * py;
     float x = roundf((cx - pw / 2) / px) * px, y = roundf((ph / 2) / py) * py;
     glUseProgram(B.prog);
     glBindTexture(GL_TEXTURE_2D, t->id);
@@ -241,20 +294,32 @@ static void layer(const Tex *t, int w, int h, float alpha, bool lit, float lx, f
 void boot_draw(int w, int h)
 {
     float t = (float)now();
-    if (!B.logo || !B.started || t > 6)
+    if (!B.logo || !B.started)
         return;
     gfx_flush();
     float gone = B.skipped < 0 ? 1 : 1 - clamp01(since_skip() / 0.3f);
-    float in = ramp(t, 1.5f, 1.3f), out = bezier(ramp(t, 4.3f, 1.2f), 0.8f, 0, 0.8f, 1);
-    float att[3], lx = -3 + 3 * in, ly = 0.5f;
-    float from[3] = {1, 0, 0}, mid[3] = {0.1f, 0.1f, 0.1f}, end[3] = {0, 1, 4};
-    for (int i = 0; i < 3; i++)
-        att[i] = lerpf(lerpf(from[i], mid[i], in), end[i], out);
-    lx += 2.25f * out;
-    ly += 1.5f * out;
-    layer(asset_tex("boot.logo"), w, h, ramp(t, 0, 1.5f) * (1 - out) * gone, true, lx, ly, att, in * (1 - out));
-    float blur = bezier(ramp(t, 2.55f, 0.5f), 0.1f, 0, 0.1f, 1) *
-                 (1 - bezier(ramp(t, 3.3f, 0.5f), 0.1f, 0, 0.1f, 1));
-    layer(asset_tex("boot.logo_blur"), w, h, blur * gone, false, 0, 0, att, 1);
-    layer(asset_tex("boot.logo_footer"), w, h, ramp(t, 3.3f, 0.5f) * (1 - out) * gone, false, 0, 0, att, 1);
+    if (!xmb_theme_is_090()) {
+        if (t > 6)
+            return;
+        float in = ramp(t, 1.5f, 1.3f), out = bezier(ramp(t, 4.3f, 1.2f), 0.8f, 0, 0.8f, 1);
+        float att[3], lx = -3 + 3 * in, ly = 0.5f;
+        float from[3] = {1, 0, 0}, mid[3] = {0.1f, 0.1f, 0.1f}, end[3] = {0, 1, 4};
+        for (int i = 0; i < 3; i++)
+            att[i] = lerpf(lerpf(from[i], mid[i], in), end[i], out);
+        lx += 2.25f * out;
+        ly += 1.5f * out;
+        layer(asset_tex("boot.logo"), w, h, ramp(t, 0, 1.5f) * (1 - out) * gone, true, lx, ly, att, in * (1 - out));
+        float blur = bezier(ramp(t, 2.55f, 0.5f), 0.1f, 0, 0.1f, 1) *
+                     (1 - bezier(ramp(t, 3.3f, 0.5f), 0.1f, 0, 0.1f, 1));
+        layer(asset_tex("boot.logo_blur"), w, h, blur * gone, false, 0, 0, att, 1);
+        layer(asset_tex("boot.logo_footer"), w, h, ramp(t, 3.3f, 0.5f) * (1 - out) * gone, false, 0, 0, att, 1);
+        return;
+    }
+    if (t > 5.0f)
+        return;
+    /* Matched to OVsToD186Bw (t=0 at 31.00s): fade in 1.2..1.9s, hold 1.9..3.3s,
+     * fade out 3.3..4.0s. */
+    float alpha = ramp(t, 1.2f, 0.7f) * (1 - ramp(t, 3.3f, 0.7f)) * gone;
+    static const float flat[3] = {1, 0, 0};
+    layer(asset_tex("boot.logo"), w, h, alpha, false, 0, 0, flat, 1);
 }

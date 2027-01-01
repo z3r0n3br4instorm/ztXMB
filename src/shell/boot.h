@@ -11,12 +11,14 @@ void boot_drawn(void);         /* it was, once: the first time takes longer */
 void boot_display(const char *name);
 int boot_delay(void);          /* seconds of black before the sequence */
 void boot_step(void);
+bool boot_started(void);       /* true once wait is over and start-up began */
 bool boot_locked(void);        /* the menu is not shown yet: no input */
 void boot_skip(void);
 float boot_background(void);   /* 0 black .. 1 normal background */
-/* The ribbon's own way from black: how far from preset coldboot1 to
- * coldboot2 and from there to the time of day. False: not in use. */
-bool boot_presets(float mix[2]);
+/* The ribbon's preset blend for the active start-up sequence: two sequential
+ * layer entries laid over the clock preset (each lerps toward its target).
+ * Returns false when not booting. */
+bool boot_presets(const char *presets[2], float weights[2]);
 float boot_menu(void);         /* opacity of the menu */
 void boot_draw(int w, int h);  /* the logo layers */
 /* True once per login session (marker file in XDG_RUNTIME_DIR). */

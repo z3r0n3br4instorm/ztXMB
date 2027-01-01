@@ -117,7 +117,7 @@ bool scene_init(bool boot)
     apps_scan();
     games_refresh();
     power_refresh();
-    audio_set_muted(!config_int("sounds", 1));
+    audio_set_key_mode(config_int("sounds", 1));
     boot_init(boot);
     drives_init();
     notify_init();
@@ -230,8 +230,9 @@ void scene_draw(int w, int h, bool menu)
     k.alpha = lerpf(M.OVERLAY_ALPHA * shown, 1, cover.x);
     if (k.alpha > 0.004f) {
         look_at(&k, w, h);
-        gameboot_presets(k.start);
-        k.booting = boot_presets(k.boot);
+        gameboot_presets(k.start_preset, k.start_weight);
+        k.booting = boot_presets(k.boot_preset, k.boot_weight);
+        k.boot_wait = k.booting && !boot_started();
         if (app.mode != MODE_HOME || cover.x < 1)
             k.fade *= lerpf(0.55f, 1, cover.x); /* darker, so that text stays readable */
         wave_draw(w, h, wave_time, &k);

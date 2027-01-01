@@ -189,7 +189,7 @@ void ribbon_draw(int h, double time, const WaveLook *look)
     gfx_flush();
     /* highp floats lose precision after hours; all periods are far shorter. */
     float t = (float)fmod(time, 36000.0);
-    float fade = look->fade * (1 - look->start[1]), alpha = look->alpha;
+    float fade = look->fade * (1 - wave_start_weight(look, "gameboot3")), alpha = look->alpha;
     float bright = preset_brightness(look->hour) * (0.35f + 0.65f * fade);
 
     Color c = look->base;

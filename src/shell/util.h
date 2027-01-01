@@ -11,6 +11,8 @@ void asset_set_dir(const char *dir);        /* --assets; "" = none at all */
 
 /* ---- configuration: ~/.config/zrn-xmb/shell.conf ---- */
 void config_load(void);
+const char *xmb_theme_active(void);  /* "4.92", "0.90-hybrid", or "0.90-classic" (cached at launch) */
+bool xmb_theme_is_090(void);         /* true when running 0.90-hybrid or 0.90-classic */
 char *config_str(const char *key, const char *def);   /* g_free */
 int config_int(const char *key, int def);
 void config_set_str(const char *key, const char *val);

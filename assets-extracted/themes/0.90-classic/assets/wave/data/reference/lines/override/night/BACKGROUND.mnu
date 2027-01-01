@@ -1,0 +1,17 @@
+#MNU_1.0
+1 RED:float:0
+1 GREEN:float:0
+1 BLUE:float:0
+2 RED:float:0.1
+2 GREEN:float:0.1
+2 BLUE:float:0.1
+3 RED:float:1
+3 GREEN:float:1.1
+3 BLUE:float:1.4
+4 RED:float:0.6
+4 GREEN:float:0.8
+4 BLUE:float:1.1
+FOVY:float:72.0001
+NEUTRINOS X:float:33.6675
+COLOUR SHADER:int:0
+

@@ -2,6 +2,7 @@
 #ifndef ZRN_XMB_WAVE_H
 #define ZRN_XMB_WAVE_H
 #include "gfx.h"
+#include <string.h>
 
 typedef struct {
     const Tex *day, *night;  /* gradients of the month from the assets, or NULL */
@@ -16,10 +17,22 @@ typedef struct {
     bool earth;              /* PS3 Earth (Gaia) music visualizer instead of the wave */
     float alpha;             /* opacity over a running app, 1 = none there */
     float fade;              /* 0 black .. 1, at start-up */
-    float start[2];          /* 0..1: presets gameboot2 and gameboot3 */
-    bool booting;            /* start-up: boot[] replaces fade */
-    float boot[2];           /* 0..1: coldboot1 to coldboot2, then to the hour */
+    const char *start_preset[2]; /* presets fired by anim_gameboot */
+    float start_weight[2];       /* 0..1 */
+    bool booting;            /* start-up: boot_preset/boot_weight replace fade */
+    bool boot_wait;          /* stay black and frozen until boot_started() */
+    const char *boot_preset[2];
+    float boot_weight[2];
 } WaveLook;
+
+static inline float wave_start_weight(const WaveLook *look, const char *preset)
+{
+    float w = 0;
+    for (int i = 0; i < 2; i++)
+        if (look->start_preset[i] && !strcmp(look->start_preset[i], preset))
+            w = look->start_weight[i];
+    return w;
+}
 
 /* Gets the background ready. When its shaders have to be compiled first, which
  * takes seconds, that is done on other threads; now waits for them. */

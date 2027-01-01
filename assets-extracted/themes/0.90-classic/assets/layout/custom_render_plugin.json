@@ -1,0 +1,402 @@
+{
+ "source": "vsh/resource/custom_render_plugin.rco",
+ "units": "pixels at 1920x1080, origin at the parent's centre, y up",
+ "pages": [
+  {
+   "type": "Page",
+   "id": "page_null",
+   "extra": {
+    "w0": 17891328
+   }
+  },
+  {
+   "type": "Page",
+   "id": "blur",
+   "extra": {
+    "w0": 17891328
+   }
+  },
+  {
+   "type": "Page",
+   "id": "page_coldboot",
+   "extra": {
+    "w0": 17891328
+   },
+   "children": [
+    {
+     "type": "Plane",
+     "id": "scelogo",
+     "x": 400,
+     "y": 0,
+     "z": 0,
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0,
+     "w": 1024,
+     "h": 64,
+     "d": 0,
+     "scaleX": 1.0,
+     "scaleY": 1.0,
+     "scaleZ": 1.0,
+     "anchor": 0,
+     "onLoad": null,
+     "extra": {
+      "w22": {
+       "image": "tex_scelogo"
+      }
+     },
+     "grid": {
+      "x": 664,
+      "y": 665,
+      "w": 666,
+      "h": 667
+     },
+     "factor": {
+      "w": 1,
+      "h": 1,
+      "d": 1
+     },
+     "literal": {
+      "x": 0,
+      "y": 0,
+      "w": 0,
+      "h": 0,
+      "d": 0
+     }
+    }
+   ]
+  },
+  {
+   "type": "Page",
+   "id": "page_coldboot2",
+   "extra": {
+    "w0": 17891328
+   },
+   "children": [
+    {
+     "type": "Plane",
+     "id": "coldboot_ps3logo",
+     "x": 0,
+     "y": 0,
+     "z": 0,
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0,
+     "w": 0,
+     "h": 0,
+     "d": 0,
+     "scaleX": 1.0,
+     "scaleY": 1.0,
+     "scaleZ": 1.0,
+     "anchor": 0,
+     "onLoad": null,
+     "factor": {
+      "w": 1,
+      "h": 1,
+      "d": 1
+     },
+     "literal": {
+      "w": 0,
+      "h": 0,
+      "d": 0
+     }
+    }
+   ]
+  },
+  {
+   "type": "Page",
+   "id": "page_gameboot",
+   "extra": {
+    "w0": 17891328
+   },
+   "children": [
+    {
+     "type": "Plane",
+     "id": "ps3logo",
+     "x": 0,
+     "y": 0,
+     "z": 0,
+     "r": 1.0,
+     "g": 1.0,
+     "b": 1.0,
+     "a": 1.0,
+     "w": 1200,
+     "h": 128,
+     "d": 0,
+     "scaleX": 1.0,
+     "scaleY": 1.0,
+     "scaleZ": 1.0,
+     "anchor": 0,
+     "onLoad": null,
+     "extra": {
+      "w22": {
+       "image": "tex_ps3logo"
+      }
+     },
+     "grid": {
+      "w": 668,
+      "h": 669
+     },
+     "factor": {
+      "w": 1,
+      "h": 1,
+      "d": 1
+     },
+     "literal": {
+      "w": 0,
+      "h": 0,
+      "d": 0
+     }
+    }
+   ]
+  }
+ ],
+ "animations": [
+  {
+   "type": "Animation",
+   "id": "anim_coldboot",
+   "children": [
+    {
+     "type": "Lock",
+     "arg": -1
+    },
+    {
+     "type": "Fade",
+     "object": {
+      "object": "scelogo"
+     },
+     "duration": 0,
+     "accel": 0,
+     "alpha": 0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_coldboot_BootBG1"
+     }
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_coldboot_BootBG2"
+     }
+    },
+    {
+     "type": "Delay",
+     "time": 1000.0
+    },
+    {
+     "type": "Fade",
+     "object": {
+      "object": "scelogo"
+     },
+     "duration": 1000.0,
+     "accel": 0,
+     "alpha": 1.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_coldboot_BootBG3"
+     }
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_coldboot_BootBG4"
+     }
+    },
+    {
+     "type": "Delay",
+     "time": 2000.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_coldboot_BootBG5"
+     }
+    },
+    {
+     "type": "Fade",
+     "object": {
+      "object": "scelogo"
+     },
+     "duration": 1000.0,
+     "accel": 0,
+     "alpha": 0
+    },
+    {
+     "type": "Delay",
+     "time": 2000.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_coldboot_NormalBG"
+     }
+    },
+    {
+     "type": "Delay",
+     "time": 2000.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_coldboot_Finished"
+     }
+    }
+   ]
+  },
+  {
+   "type": "Animation",
+   "id": "anim_gameboot",
+   "children": [
+    {
+     "type": "Lock",
+     "arg": -1
+    },
+    {
+     "type": "Fade",
+     "object": {
+      "object": "ps3logo"
+     },
+     "duration": 0,
+     "accel": 0,
+     "alpha": 0
+    },
+    {
+     "type": "Resize",
+     "object": {
+      "object": "ps3logo"
+     },
+     "duration": 0,
+     "accel": 0,
+     "w": 0.938,
+     "h": 0.938,
+     "d": 1.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_gameboot_BG2"
+     }
+    },
+    {
+     "type": "Delay",
+     "time": 500.0
+    },
+    {
+     "type": "Fade",
+     "object": {
+      "object": "ps3logo"
+     },
+     "duration": 863.0,
+     "accel": 3,
+     "alpha": 1.0
+    },
+    {
+     "type": "Resize",
+     "object": {
+      "object": "ps3logo"
+     },
+     "duration": 863.0,
+     "accel": 4,
+     "w": 1.0,
+     "h": 1.0,
+     "d": 1.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_gameboot_BG3"
+     }
+    },
+    {
+     "type": "Delay",
+     "time": 1100.0
+    },
+    {
+     "type": "Fade",
+     "object": {
+      "object": "ps3logo"
+     },
+     "duration": 174.0,
+     "accel": 1,
+     "alpha": 0
+    },
+    {
+     "type": "Resize",
+     "object": {
+      "object": "ps3logo"
+     },
+     "duration": 174.0,
+     "accel": 1,
+     "w": 1.284,
+     "h": 1.284,
+     "d": 1.0
+    },
+    {
+     "type": "Delay",
+     "time": 1000.0
+    },
+    {
+     "type": "Delay",
+     "time": 200.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_gameboot_Finished"
+     }
+    }
+   ]
+  },
+  {
+   "type": "Animation",
+   "id": "anim_otherboot",
+   "children": [
+    {
+     "type": "Lock",
+     "arg": -1
+    },
+    {
+     "type": "Fade",
+     "object": {
+      "object": "ps3logo"
+     },
+     "duration": 0,
+     "accel": 0,
+     "alpha": 0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_otherboot_BG3"
+     }
+    },
+    {
+     "type": "Delay",
+     "time": 200.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_otherboot_BG4"
+     }
+    },
+    {
+     "type": "Delay",
+     "time": 300.0
+    },
+    {
+     "type": "FireEvent",
+     "event": {
+      "event": "native:/anim_otherboot_Finished"
+     }
+    }
+   ]
+  }
+ ]
+}

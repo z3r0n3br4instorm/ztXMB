@@ -209,7 +209,6 @@
     X(INTRO_BG_S,          1.2f) /* background fade at start */ \
     X(INTRO_MENU_AT_S,     0.7f) /* menu starts to appear */ \
     X(INTRO_MENU_S,        0.8f) \
-    /* [measured: custom_render_plugin anim_coldboot2] */ \
     X(BOOT_BG_KEEP,       0.99f) /* black background: what is left of it after 1/60 s ... */ \
     X(BOOT_HOUR_AT_S,      4.0f) /* ... until here, then to the look of the hour ... */ \
     X(BOOT_HOUR_S,         7.5f) /* ... in this time */ \

@@ -141,7 +141,8 @@ static void draw_picture(int w, int h, const WaveLook *look)
     float cu = (1 - w / (p->w * k)) / 2, cv = (1 - h / (p->h * k)) / 2;
     gfx_rect(0, 0, w, h, BLACK(look->alpha));
     gfx_tex_uv(p, 0, 0, w, h, (float[4]){cu, cv, 1 - cu, 1 - cv},
-               WHITE(look->fade * (1 - 0.2f * look->start[0]) * (1 - look->start[1]) * look->alpha));
+               WHITE(look->fade * (1 - 0.2f * wave_start_weight(look, "gameboot2")) *
+                     (1 - wave_start_weight(look, "gameboot3")) * look->alpha));
     gfx_flush();
 }
 
@@ -153,20 +154,18 @@ static bool draw_scene(int w, int h, const WaveLook *look)
         s.small_screen = h >= 1080 ? 0 : h >= 720 ? 0.5f : 1;
     float fade = look->fade;
     if (look->booting) {
-        /* Black to daylight to the present hour, as two layers over it. */
-        float day = (1 - look->boot[1]) * look->boot[0];
-        s.layer[0].preset = "coldboot1";
-        s.layer[0].weight = day < 1 ? 1 - look->boot[1] / (1 - day) : 0;
-        s.layer[1].preset = "coldboot2";
-        s.layer[1].weight = day;
-        fade = 1;
-        if (look->boot[0] <= 0) /* moves from the start of the sequence on */
+        s.layer[0].preset = look->boot_preset[0];
+        s.layer[0].weight = look->boot_weight[0];
+        s.layer[1].preset = look->boot_preset[1];
+        s.layer[1].weight = look->boot_weight[1];
+        fade = look->boot_wait ? 0 : 1;
+        if (look->boot_wait) /* stay frozen at t=0 until start-up actually begins */
             passed = 0;
     }
-    s.layer[2].preset = "gameboot2";
-    s.layer[2].weight = look->start[0];
-    s.layer[3].preset = "gameboot3";
-    s.layer[3].weight = look->start[1];
+    s.layer[2].preset = look->start_preset[0];
+    s.layer[2].weight = look->start_weight[0];
+    s.layer[3].preset = look->start_preset[1];
+    s.layer[3].weight = look->start_weight[1];
 
     gfx_flush();
     Tex t = {wave_scene_draw(w, h, passed, &s), w, h};

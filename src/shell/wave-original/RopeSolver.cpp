@@ -1751,9 +1751,9 @@ RopeSolver::ExposureTables RopeSolver::exposure(float value, float white, float 
         const float L = shoulder * (x * std::fma(inverseWhite, x, 1.0f));
         tone[i] = exposureHalf(L * gamma);
         const float clamped = L < 0.0f ? 0.0f : L > 1.0f ? 1.0f : L;
-        // 0/0 at i = 0: PowerPC's default NaN is positive, x86's negative.
-        float ratio = L / clamped;
-        if (ratio != ratio && L == L && clamped == clamped) ratio = std::bit_cast<float>(0x7fc00000u);
+        // 0/0 at i = 0 produces NaN, which poisons linear filtering on dark backgrounds
+        // (such as 0.90's black month_bg) and wipes out glare when converted to RGBA8.
+        const float ratio = clamped > 0.0f ? L / clamped : 0.0f;
         glare[i] = exposureHalf((ratio * (L - threshold)) * 0.125f);
     }
     ExposureTables tables;
@@ -1860,7 +1860,7 @@ bool RopeSolver::checkExposureNoise(unsigned frames) { noOriginal(); }
 
 RopeSolver::GlareWeights RopeSolver::glareWeights(Vector radii, float sumPower, float level) {
     for (unsigned channel = 0; channel < 3; ++channel) {
-        if (!std::isfinite(radii[channel]) || radii[channel] < 0.34f || radii[channel] > 2.66f)
+        if (!std::isfinite(radii[channel]) || radii[channel] < 0.34f || radii[channel] >= 3.0f)
             throw std::runtime_error("Original Gaussian radius exceeds its fixed weight array");
         writeFloat(toneObject + 0x2b0 + channel * 4,radii[channel]);
     }

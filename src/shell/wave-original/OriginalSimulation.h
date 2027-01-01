@@ -57,11 +57,12 @@ private:
     bool haveRibbon_ = false;
     void requestDeformation(float time);
     void collectDeformation();
-    bool deformationPending_ = false;
+    bool deformationPending_ = false, deformation2Pending_ = false;
     std::unique_ptr<RopeSolver> rope_;
     std::unique_ptr<SurfaceEvaluator> surface_;
-    std::unique_ptr<Renderer> ffd_;
-    std::array<SurfaceEvaluator::Vector,128> lattice_{};
+    std::unique_ptr<Renderer> ffd_, ffd2_;   // zrn-xmb: ffd_shader2.fpo for boot presets
+    std::array<SurfaceEvaluator::Vector,128> lattice_{}, lattice1_{}, lattice2_{};
+    float ffd2Weight_ = 0, requestedFfd2Weight_ = 0;
     RopeSolver::Matrix model_{};
     SurfaceEvaluator::Vector scale1_{}, scale2_{}, offset_{};
     std::map<QString,float> hdr_;

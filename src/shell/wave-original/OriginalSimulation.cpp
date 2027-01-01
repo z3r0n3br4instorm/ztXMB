@@ -101,6 +101,10 @@ OriginalSimulation::OriginalSimulation(const QString& shaders, const QString& re
         scale2_[i] = line.at("FFDSCALE2" + axis);
         offset_[i] = line.at("FFDOFFSET" + axis);
     }
+    if (ffd2_) {   // zrn-xmb
+        if (const auto it = line.find("FFDSHADER"); it != line.end())
+            ffd2Weight_ = std::clamp(it->second - 1.0f, 0.0f, 1.0f);
+    }
     scale1_[3] = scale2_[3] = offset_[3] = 1;
     surface_ = std::make_unique<SurfaceEvaluator>(spline.toStdString());
     const QJsonObject uniforms{{"_MVM",QJsonArray{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}},
@@ -114,6 +118,19 @@ OriginalSimulation::OriginalSimulation(const QString& shaders, const QString& re
     for (unsigned z = 0; z < 4; ++z) for (unsigned y = 0; y < 4; ++y) for (unsigned x = 0; x < 8; ++x)
         uvw[(z * 4 + y) * 8 + x] = {float(x) * 0.125f,float(y) * 0.25f,float(z) * 0.25f,0};
     ffd_->texture("uvw",QSize(128,1),uvw.data(),true);
+    // zrn-xmb: boot presets in 0.90 specify FFDSHADER=2 and blend into 1 (ffd_alpha_blend.fpo).
+    if (preset_ == "clock" && int(line.at("FFDSHADER")) == 1) {
+        try {
+            const QJsonObject ffd2Pass{{"name","deformation"},{"vertex","lines/lib/moyou/background.vpo"},
+                {"fragment","lines/lib/moyou/ffd_shader2.fpo"},
+                {"uniforms",uniforms},{"textures",QJsonObject{{"0",QJsonObject{{"native","uvw"}}}}}};
+            ffd2_ = std::make_unique<Renderer>(shaders,
+                QJsonObject{{"schema","moyou.render-graph.v1"},{"passes",QJsonArray{ffd2Pass}}},reference);
+            ffd2_->texture("uvw",QSize(128,1),uvw.data(),true);
+        } catch (const std::exception&) {
+            ffd2_.reset();
+        }
+    }
     deformation(0);
     const auto particleMenu = [&](const QString& name) {
         std::map<std::string,float> values;
@@ -143,6 +160,10 @@ void OriginalSimulation::applyMenus(double hour) {
         scale2_[i] = line.at("FFDSCALE2" + axis);
         offset_[i] = line.at("FFDOFFSET" + axis);
     }
+    if (ffd2_) {   // zrn-xmb
+        if (const auto it = line.find("FFDSHADER"); it != line.end())
+            ffd2Weight_ = std::clamp(it->second - 1.0f, 0.0f, 1.0f);
+    }
     const auto particleMenu = [&](const QString& name) {
         std::map<std::string,float> values;
         for (const auto& [key, value] : originalMenu(reference_,preset_,name,hour))
@@ -164,16 +185,41 @@ void OriginalSimulation::deformation(float time) {
 // The FFD lattice for the next update is read back asynchronously: requested at the end
 // of one step, collected at the start of the next, so the GPU does not stall the CPU.
 void OriginalSimulation::requestDeformation(float time) {
-    ffd_->uniform("deformation","_Time",QJsonArray{time});
-    ffd_->requestFloat(QSize(128,1));
-    deformationPending_ = true;
+    if (!ffd2_ || ffd2Weight_ < 1.0f) {
+        ffd_->uniform("deformation","_Time",QJsonArray{time});
+        ffd_->requestFloat(QSize(128,1));
+        deformationPending_ = true;
+    }
+    if (ffd2_ && ffd2Weight_ > 0.0f) {
+        ffd2_->uniform("deformation","_Time",QJsonArray{time});
+        ffd2_->requestFloat(QSize(128,1));
+        deformation2Pending_ = true;
+    }
+    requestedFfd2Weight_ = ffd2_ ? ffd2Weight_ : 0.0f;
 }
 
 void OriginalSimulation::collectDeformation() {
-    if (!deformationPending_) return;
-    const auto values = ffd_->collectFloat();
-    for (unsigned n = 0; n < 128; ++n) for (unsigned c = 0; c < 4; ++c) lattice_[n][c] = values[n * 4 + c];
-    deformationPending_ = false;
+    if (!deformationPending_ && !deformation2Pending_) return;
+    if (deformationPending_) {
+        const auto values = ffd_->collectFloat();
+        for (unsigned n = 0; n < 128; ++n) for (unsigned c = 0; c < 4; ++c) lattice1_[n][c] = values[n * 4 + c];
+        deformationPending_ = false;
+    }
+    if (deformation2Pending_) {
+        const auto values = ffd2_->collectFloat();
+        for (unsigned n = 0; n < 128; ++n) for (unsigned c = 0; c < 4; ++c) lattice2_[n][c] = values[n * 4 + c];
+        deformation2Pending_ = false;
+    }
+    if (requestedFfd2Weight_ <= 0.0f) {
+        lattice_ = lattice1_;
+    } else if (requestedFfd2Weight_ >= 1.0f) {
+        lattice_ = lattice2_;
+    } else {
+        // Equivalent to ffd_alpha_blend.fpo: lerp(tex0, tex1, alpha).
+        for (unsigned n = 0; n < 128; ++n)
+            for (unsigned c = 0; c < 4; ++c)
+                lattice_[n][c] = lattice1_[n][c] + requestedFfd2Weight_ * (lattice2_[n][c] - lattice1_[n][c]);
+    }
 }
 
 OriginalSimulation::Frame OriginalSimulation::step(double seconds, QSize size) {
@@ -192,6 +238,18 @@ OriginalSimulation::Frame OriginalSimulation::step(double seconds, QSize size) {
         RopeSolver::Matrix modelFromClip;
         std::copy_n(inverse.constData(),16,modelFromClip.begin());
         rope_->nudgeRope(lastRibbon_,modelFromClip,push[0],push[1],push[2],push[3],aspect,0.25f,0.02f);
+    }
+    // zrn-xmb: apply menu blend before advancing/projecting on frame 0 so boot
+    // starts immediately on FFDSHADER=2 with matching scale/offset/model.
+    if (remix_ && pendingHour_ < 0) pendingHour_ = menuHour_;
+    if (preset_ == "clock" && pendingHour_ >= 0 && (remix_ || std::abs(pendingHour_ - menuHour_) >= 1.0 / 60)) {
+        const float prevW2 = ffd2Weight_;
+        applyMenus(pendingHour_);
+        remix_ = false;
+        if (menus_ == 1 && ffd2_ && prevW2 == 0.0f && ffd2Weight_ > 0.0f) {
+            collectDeformation();
+            deformation(rope_->time() * 10.0f);
+        }
     }
     rope_->advance(seconds);
     collectDeformation();
@@ -228,12 +286,6 @@ OriginalSimulation::Frame OriginalSimulation::step(double seconds, QSize size) {
     if (updates < 2) {
         frame.particles = nextParticles_.vertices;
         frame.particleUniforms = nextParticles_.uniforms;
-    }
-    // A minute of clock time moves the eased weight by under 1%.
-    if (remix_ && pendingHour_ < 0) pendingHour_ = menuHour_;   // zrn-xmb
-    if (preset_ == "clock" && pendingHour_ >= 0 && (remix_ || std::abs(pendingHour_ - menuHour_) >= 1.0 / 60)) {   // zrn-xmb: remix_
-        applyMenus(pendingHour_);
-        remix_ = false;
     }
     RopeSolver::Matrix particleClip;
     std::copy_n(projection.constData(),16,particleClip.begin());

@@ -1,6 +1,7 @@
 /* Theme Settings: colour and background of the menu. */
 #include "media.h"
 #include "metrics.h"
+#include "notify.h"
 #include "settings.h"
 #include "util.h"
 #include "vis_canyon.h"
@@ -220,8 +221,52 @@ static void act_earth_view(Item *it)
     panel_show();
 }
 
+static const struct { const char *id, *label; } system_styles[] = {
+    {"4.92", "4.92 (Retail)"},
+    {"0.90-hybrid", "0.90 Hybrid"},
+    {"0.90-classic", "0.90 Classic"},
+};
+
+static const char *system_style_label(const char *id)
+{
+    for (unsigned i = 0; i < G_N_ELEMENTS(system_styles); i++)
+        if (!g_strcmp0(system_styles[i].id, id))
+            return system_styles[i].label;
+    return system_styles[0].label;
+}
+
+static void set_system_style(const char *v, int n)
+{
+    (void)n;
+    config_set_str("xmb_theme", v);
+    if (g_strcmp0(v, xmb_theme_active()) != 0)
+        notify("set_theme", "Restart XMB to apply System Style");
+    ui_rebuild("set:theme");
+}
+
+static void act_system_style(Item *it)
+{
+    char *cur = config_str("xmb_theme", "4.92");
+    panel_begin(it->title);
+    for (unsigned i = 0; i < G_N_ELEMENTS(system_styles); i++)
+        panel_add(system_styles[i].label, !g_strcmp0(cur, system_styles[i].id), set_system_style,
+                  system_styles[i].id, 0);
+    panel_show();
+    g_free(cur);
+}
+
 void theme_populate(Level *l)
 {
+    char *style = config_str("xmb_theme", "4.92");
+    const char *slabel = system_style_label(style);
+    char *sval = g_strcmp0(style, xmb_theme_active()) != 0
+                     ? g_strdup_printf("%s (Restart)", slabel)
+                     : g_strdup(slabel);
+    set_row(l, "xmb_theme", "System Style",
+            "Changes boot, wave shaders, and sounds. Restart to apply.",
+            sval, act_system_style);
+    g_free(sval);
+    g_free(style);
     char *c = config_str("colour", "original");
     const char *name = SYS("msg_original", "Original");
     if (theme.month)

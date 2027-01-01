@@ -117,6 +117,24 @@ static void act_delay(Item *it)
     panel_show();
 }
 
+static const char *const GAMEBOOT_LABELS[3] = {"Standard (4.92)", "0.90 OG", "0.90 Normal"};
+
+static void set_gameboot_style(const char *arg, int v)
+{
+    (void)arg;
+    config_set_int("gameboot_style", CLAMP(v, 0, 2));
+    ui_rebuild("set:display");
+}
+
+static void act_gameboot_style(Item *it)
+{
+    int cur = CLAMP(config_int("gameboot_style", 1), 0, 2);
+    panel_begin(it->title);
+    for (int i = 0; i < 3; i++)
+        panel_add(GAMEBOOT_LABELS[i], i == cur, set_gameboot_style, NULL, i);
+    panel_show();
+}
+
 /* ---- log screen (docs/CONTRACT.md) ------------------------------------ */
 
 #define LOG_STATE "zrn-xmb-log.state" /* there while the log is on the panel */
@@ -539,4 +557,8 @@ void display_populate(Level *l)
             o ? v : SYS("msg_off", "Off"), act_overscan);
     set_row(l, "delay", "Start-Up Delay", "Sets how long the screen stays black before the start-up sequence. A TV "
             "needs time to show the picture.", seconds(boot_delay()), act_delay);
+    int gs = CLAMP(config_int("gameboot_style", 1), 0, 2);
+    set_row(l, "gameboot_style", "Game Start Animation",
+            "Selects the animation played when launching a game.",
+            GAMEBOOT_LABELS[gs], act_gameboot_style);
 }

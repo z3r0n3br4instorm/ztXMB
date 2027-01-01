@@ -57,15 +57,19 @@ OriginalDisplay::OriginalDisplay(const QString& shaders, const QString& referenc
     build();
 }
 
+float menuOr(const std::map<QString,float>& menu, const QString& key, float fallback) {
+    if (auto it = menu.find(key); it != menu.end()) return it->second;
+    return fallback;
+}
 // 0x02052ad8: day curve, night time and month blend uniforms of the background.
 QJsonObject OriginalDisplay::backgroundTime() const {
-    const auto day = float(hour_/24), spread = background_.at("DAYSPREAD");
+    const auto day = float(hour_/24), spread = menuOr(background_,"DAYSPREAD",0.0f);
     const auto month = float(month_ - 1);
     const auto smooth = [](float a, float b, float x) { x = std::clamp((x-a)/(b-a),0.0f,1.0f); return x*x*(3-2*x); };
     return {{"_DayTime",QJsonArray{((2*day*day*day-3*day*day+day)*spread-2*day*day*day+3*day*day)*2400}},
         {"_MonthTime",QJsonArray{(month - std::floor(month)) * 30}},
         {"_NightTime",QJsonArray{(day < 0.5f ? day+0.5f : day-0.5f)*2400}},
-        {"_NightDayBlend",QJsonArray{1+background_.at("NIGHTBLEND")*(smooth(4.0f/24,6.0f/24,day)*(1-smooth(18.0f/24,20.0f/24,day))-1)}}};
+        {"_NightDayBlend",QJsonArray{1+menuOr(background_,"NIGHTBLEND",1.0f)*(smooth(4.0f/24,6.0f/24,day)*(1-smooth(18.0f/24,20.0f/24,day))-1)}}};
 }
 
 void OriginalDisplay::setTime(double month, double hour) {
@@ -96,7 +100,7 @@ void OriginalDisplay::build() {
     auto bgUniforms = quadUniforms();
     const auto time = backgroundTime();
     for (auto i = time.begin(); i != time.end(); ++i) bgUniforms[i.key()] = i.value();
-    bgUniforms["_NightBrightness"] = QJsonArray{background.at("NIGHTWHITBIAS")};
+    bgUniforms["_NightBrightness"] = QJsonArray{menuOr(background,"NIGHTWHITBIAS",0.5f)};
     bgUniforms["_Alpha"] = QJsonArray{1};
     const auto monthPath = [&](const QString& type, unsigned index) {
         if (colour_) return QJsonObject{{"native","colour"}};   // zrn-xmb
@@ -141,6 +145,11 @@ void OriginalDisplay::build() {
     passes.append(glareSource);
     auto source = pass("glare-source","GlareSource",quadUniforms(),{{"0",QJsonObject{{"pass","glare-source-pre"}}}});
     source["fragment"] = "lines/lib/glutils/GlareSource.fpo";
+    auto glareUniforms = source["uniforms"].toObject();
+    glareUniforms["_Exposure"] = QJsonArray{hdr_.at("EXPOSURE")};
+    glareUniforms["_WhiteSqrRcp"] = QJsonArray{1.0/(hdr_.at("WHITELEVEL")*hdr_.at("WHITELEVEL"))};
+    glareUniforms["_Threshold"] = QJsonArray{hdr_.at("GLARETHRESH")};
+    source["uniforms"] = glareUniforms;
     source["areaSampled"] = true;
     source["width"] = 128; source["height"] = 64; source["format"] = "rgba16f"; source["mipmaps"] = true;
     passes.append(source);
@@ -231,12 +240,15 @@ void OriginalDisplay::applyMenus(const OriginalSimulation::Frame& frame) {
     background_ = originalMenu(reference_,preset_,"BACKGROUND",frame.menuHour);
     hdr_ = originalMenu(reference_,preset_,"HDR",frame.menuHour);
     constants_.glare = frame.glare;
-    display_->uniform("background","_NightBrightness",QJsonArray{background_.at("NIGHTWHITBIAS")});
+    display_->uniform("background","_NightBrightness",QJsonArray{menuOr(background_,"NIGHTWHITBIAS",0.5f)});
     for (const auto& [uniform, key] : std::initializer_list<std::pair<const char*, const char*>>{{"_Spacing","SPACING"},
             {"_Thinness","THINNESS"},{"_Fresnel","FRESNEL"},{"_Brightness","BRIGHTNESS"},{"_MipmapBias","MIPMAPBIAS"}})
         display_->uniform("ribbon",uniform,QJsonArray{line_.at(key)});
     display_->uniform("glare-source-pre","_Exposure",QJsonArray{hdr_.at("EXPOSURE")});
     display_->uniform("glare-source-pre","_WhiteSqrRcp",QJsonArray{1.0/(hdr_.at("WHITELEVEL")*hdr_.at("WHITELEVEL"))});
+    display_->uniform("glare-source","_Exposure",QJsonArray{hdr_.at("EXPOSURE")});
+    display_->uniform("glare-source","_WhiteSqrRcp",QJsonArray{1.0/(hdr_.at("WHITELEVEL")*hdr_.at("WHITELEVEL"))});
+    display_->uniform("glare-source","_Threshold",QJsonArray{hdr_.at("GLARETHRESH")});
     for (unsigned level = 0; level < 6; ++level) {
         for (const auto& pass : {QString("glare-x-%1").arg(level),QString("glare-y-%1").arg(level)})
             for (unsigned tap = 0; tap < 8; ++tap) {

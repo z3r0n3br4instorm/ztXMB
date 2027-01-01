@@ -9,6 +9,6 @@ void gameboot_step(void);
 void gameboot_stop(void);          /* back to the menu, or the game is up */
 bool gameboot_running(void);       /* it has the screen instead of the menu */
 bool gameboot_locked(void);        /* input is ignored */
-void gameboot_presets(float mix[2]); /* for WaveLook.start */
+void gameboot_presets(const char *presets[2], float weights[2]); /* for WaveLook.start_* */
 void gameboot_draw(int w, int h);
 #endif
