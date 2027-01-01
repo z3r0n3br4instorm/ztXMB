@@ -73,6 +73,8 @@ static const struct { const char *name, *svg; } icons[] = {
     {"btn-a", "<g fill='none' stroke='#fff' stroke-width='4'><circle cx='32' cy='32' r='28'/><path d='M21 45l11-27 11 27M25 37h14' stroke-width='5'/></g>"},
     {"btn-b", "<g fill='none' stroke='#fff' stroke-width='4'><circle cx='32' cy='32' r='28'/><path d='M24 19v26h10a7 7 0 0 0 0-14h-10h8a6 6 0 0 0 0-12z' stroke-width='5'/></g>"},
     {"btn-y", "<g fill='none' stroke='#fff' stroke-width='4'><circle cx='32' cy='32' r='28'/><path d='M21 18l11 14 11-14M32 32v14' stroke-width='5'/></g>"},
+    {"btn-start", "<g fill='none' stroke='#fff' stroke-width='4'><path d='M4 17h40l16 15-16 15H4z' stroke-linejoin='round'/><text x='26' y='36' fill='#fff' stroke='none' font-family='sans-serif' font-size='11' font-weight='bold' text-anchor='middle'>START</text></g>"},
+    {"btn-rs", "<g fill='none' stroke='#fff' stroke-width='4'><circle cx='32' cy='32' r='28'/><text x='32' y='40' fill='#fff' stroke='none' font-family='sans-serif' font-size='24' font-weight='bold' text-anchor='middle'>RS</text></g>"},
     {"busy0", "<circle cx='32' cy='8' r='6'/><circle cx='49' cy='15' r='6' opacity='.85'/><circle cx='56' cy='32' r='6' opacity='.7'/><circle cx='49' cy='49' r='6' opacity='.55'/><circle cx='32' cy='56' r='6' opacity='.42'/><circle cx='15' cy='49' r='6' opacity='.3'/><circle cx='8' cy='32' r='6' opacity='.2'/><circle cx='15' cy='15' r='6' opacity='.12'/>"},
 };
 

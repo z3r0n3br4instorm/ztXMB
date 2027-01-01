@@ -2,6 +2,7 @@
 #include "app.h"
 #include "boot.h"
 #include "gamepad.h"
+#include "musicplayer.h"
 #include "notify.h"
 #include "pages.h"
 #include "scene.h"
@@ -422,6 +423,29 @@ static Button button_of(xkb_keysym_t k)
     }
 }
 
+static unsigned vis_hold_timer;
+static uint32_t vis_hold_key;
+static bool vis_hold_fired;
+
+static gboolean on_vis_hold(void *unused)
+{
+    (void)unused;
+    vis_hold_timer = 0;
+    vis_hold_fired = true;
+    if (musicplayer_open())
+        musicplayer_toggle_cover_mode();
+    return G_SOURCE_REMOVE;
+}
+
+static void vis_hold_cancel(void)
+{
+    if (vis_hold_timer) {
+        g_source_remove(vis_hold_timer);
+        vis_hold_timer = 0;
+    }
+    vis_hold_fired = false;
+}
+
 /* A key goes to the text entry or, as a button, to the menu. False: no use. */
 static bool key_send(uint32_t key, bool repeat)
 {
@@ -432,6 +456,42 @@ static bool key_send(uint32_t key, bool repeat)
     }
     Button b = button_of(k);
     if (!scene_typing()) {
+        if (musicplayer_open()) {
+            if (!repeat && (k == XKB_KEY_c || k == XKB_KEY_C || k == XKB_KEY_t || k == XKB_KEY_T)) {
+                scene_button(B_TRIANGLE, false);
+                return true;
+            }
+            if (!repeat && (k == XKB_KEY_v || k == XKB_KEY_V || k == XKB_KEY_x || k == XKB_KEY_X)) {
+                vis_hold_cancel();
+                vis_hold_key = key;
+                vis_hold_timer = g_timeout_add(550, on_vis_hold, NULL);
+                return true;
+            }
+            if (!repeat && (k == XKB_KEY_a || k == XKB_KEY_A)) {
+                musicplayer_toggle_cover_mode();
+                return true;
+            }
+            if (!repeat && (k == XKB_KEY_s || k == XKB_KEY_S)) {
+                scene_button(B_START, false);
+                return true;
+            }
+            if (!repeat && (k == XKB_KEY_r || k == XKB_KEY_R)) {
+                musicplayer_cycle_repeat();
+                return true;
+            }
+            if (k == XKB_KEY_plus || k == XKB_KEY_equal || k == XKB_KEY_KP_Add) {
+                musicplayer_volume(5);
+                return true;
+            }
+            if (k == XKB_KEY_minus || k == XKB_KEY_underscore || k == XKB_KEY_KP_Subtract) {
+                musicplayer_volume(-5);
+                return true;
+            }
+            if (!repeat && (k == XKB_KEY_space || k == XKB_KEY_k || k == XKB_KEY_K)) {
+                scene_button(B_CROSS, false);
+                return true;
+            }
+        }
         if (!repeat && (k == XKB_KEY_slash || k == XKB_KEY_XF86Search ||
                         ((xkb_state_mod_name_is_active(C.state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) &&
                          (k == XKB_KEY_f || k == XKB_KEY_F || k == XKB_KEY_k || k == XKB_KEY_K)))) {
@@ -525,8 +585,10 @@ static void kb_keymap(void *d, struct wl_keyboard *k, uint32_t format, int32_t f
 static void focus_changed(bool on)
 {
     C.kbd_focus = on;
-    if (!on)
+    if (!on) {
         repeat_stop();
+        vis_hold_cancel();
+    }
     /* Without the manager the keyboard focus tells whether an app is used. */
     if (!app.have_manager)
         gamepad_set_active(on, false);
@@ -550,6 +612,14 @@ static void kb_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t tim
     if (!C.state)
         return;
     if (st == WL_KEYBOARD_KEY_STATE_RELEASED) {
+        if (vis_hold_timer && key == vis_hold_key) {
+            bool fired = vis_hold_fired;
+            vis_hold_cancel();
+            if (!fired && musicplayer_open())
+                scene_button(B_SQUARE, false);
+        } else if (vis_hold_fired && key == vis_hold_key) {
+            vis_hold_fired = false;
+        }
         if (key == C.repeat_key)
             repeat_stop();
         return;
@@ -1013,6 +1083,7 @@ int wl_run(bool boot)
     g_source_destroy(&src->base);
     g_source_unref(&src->base);
     gamepad_shutdown();
+    musicplayer_shutdown();
     while (C.outs->len) {
         Out *o = C.outs->pdata[0];
         g_ptr_array_remove_index(C.outs, 0);

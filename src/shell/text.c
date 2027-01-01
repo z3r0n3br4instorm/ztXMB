@@ -13,6 +13,8 @@ typedef struct { Text t; double used; } Entry;
 static struct {
     PangoContext *ctx;
     char *family;
+    char *badge_family;
+    int badge_weight;
     int weight;
     float scale;   /* of the screen: shadow and glow do not follow the text size */
     GHashTable *cache;
@@ -81,6 +83,14 @@ void text_init(void)
     g_free(chosen);
     g_string_free(asset, TRUE);
     T.weight = PANGO_WEIGHT_NORMAL;
+
+    /* Dedicated New Rodin Bold family for format badges (AAC, MP3, FLAC, WAV, etc.). */
+    char *nr_bold = asset_path("fonts/SCE-PS3-NR-B-JPN.ttf");
+    if (nr_bold)
+        FcConfigAppFontAddFile(NULL, (const FcChar8 *)nr_bold);
+    T.badge_family = g_strdup("SCE-PS3 NewRodin JPN Bold, SCE-PS3 NewRodin JPN, Noto Sans, sans-serif");
+    T.badge_weight = PANGO_WEIGHT_BOLD;
+    g_free(nr_bold);
 
     /* Not the default one of macOS, which does not know fonts added to fontconfig. */
     PangoFontMap *map = pango_cairo_font_map_new_for_font_type(CAIRO_FONT_TYPE_FT);
@@ -225,6 +235,53 @@ float text_draw_ex(const char *s, float px, float scale, float x, float y, float
 float text_draw(const char *s, float px, float x, float y, float max_w, Align align, Color c)
 {
     return text_draw_ex(s, px, 1, x, y, max_w, align, c, 0);
+}
+
+const Text *text_get_badge(const char *s, float px)
+{
+    char *key = g_strdup_printf("badge/%.2f/%s", px, s);
+    Entry *e = g_hash_table_lookup(T.cache, key);
+    if (e) {
+        g_free(key);
+    } else {
+        e = g_new0(Entry, 1);
+        PangoLayout *l = pango_layout_new(T.ctx);
+        PangoFontDescription *f = pango_font_description_new();
+        pango_font_description_set_family(f, T.badge_family ? T.badge_family : T.family);
+        pango_font_description_set_weight(f, T.badge_weight ? T.badge_weight : PANGO_WEIGHT_BOLD);
+        pango_font_description_set_absolute_size(f, px * PANGO_SCALE);
+        pango_layout_set_font_description(l, f);
+        pango_font_description_free(f);
+        char *ok = g_utf8_make_valid(s, -1);
+        g_strdelimit(ok, "\n\r\t", ' ');
+        pango_layout_set_text(l, ok, -1);
+        g_free(ok);
+        pango_layout_set_single_paragraph_mode(l, TRUE);
+        PangoAttrList *attrs = pango_attr_list_new();
+        pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)(1.6f * PANGO_SCALE)));
+        pango_layout_set_attributes(l, attrs);
+        pango_attr_list_unref(attrs);
+        rasterise(&e->t, l);
+        g_object_unref(l);
+        g_hash_table_insert(T.cache, key, e);
+    }
+    e->used = app.now;
+    return &e->t;
+}
+
+float text_draw_badge(const char *s, float px, float x, float y, Align align, Color c)
+{
+    if (!s || !*s || c.a <= 0.002f)
+        return 0;
+    const Text *t = text_get_badge(s, px);
+    if (align == ALIGN_CENTER)
+        x -= t->w / 2;
+    else if (align == ALIGN_RIGHT)
+        x -= t->w;
+    float top = roundf(y + 0.36f * px - (t->pad + roundf(t->base)));
+    float left = roundf(x - t->pad);
+    gfx_tex(&t->tex, left, top, t->tex.w, t->tex.h, c);
+    return t->w;
 }
 
 static gboolean stale(void *k, void *v, void *u)

@@ -1,6 +1,7 @@
 #include "gamepad.h"
 #include "app.h"
 #include "metrics.h"
+#include "musicplayer.h"
 #include "nowplaying.h"
 #include "pages.h"
 #include "scene.h"
@@ -35,7 +36,8 @@ typedef struct {
 static GPtrArray *pads;
 static bool active, want_grab;
 static int watch_fd = -1;
-static unsigned watch_source, repeat_timer, rrepeat_timer;
+static unsigned watch_source, repeat_timer, rrepeat_timer, sq_timer;
+static bool sq_held_fired;
 static Button held;
 static int rheld;
 
@@ -112,24 +114,12 @@ static void set_stick(Pad *p, int a, int value)
         p->stick[a] = 0;
 }
 
-static void set_rstick_x(Pad *p, int value)
+static void rstick_step(int dir)
 {
-    if (!p->raxis[0].half)
-        return;
-    float v = (float)(value - p->raxis[0].mid) / p->raxis[0].half;
-    int prev = p->rstick_x;
-    if (v > 0.55f)
-        p->rstick_x = 1;
-    else if (v < -0.55f)
-        p->rstick_x = -1;
-    else if (v < 0.35f && v > -0.35f)
-        p->rstick_x = 0;
-    if (p->rstick_x != 0 && p->rstick_x != prev && active && !page_open() &&
-        !g_strcmp0(ui_category_key(), "cat:music") &&
-        !g_strcmp0(ui_selected_key(), "nowplaying")) {
-        app.hints = p->hints;
-        nowplaying_skip(p->rstick_x);
-    }
+    if (musicplayer_open())
+        musicplayer_volume(dir < 0 ? 5 : -5);
+    else
+        search_move(dir);
 }
 
 static gboolean rrepeat(void *unused)
@@ -139,7 +129,7 @@ static gboolean rrepeat(void *unused)
         rrepeat_timer = 0;
         return G_SOURCE_REMOVE;
     }
-    search_move(rheld);
+    rstick_step(rheld);
     rrepeat_timer = g_timeout_add(ui_repeat_ms(), rrepeat, NULL);
     return G_SOURCE_REMOVE;
 }
@@ -164,7 +154,7 @@ static void update_rstick(void)
         g_source_remove(rrepeat_timer);
     rrepeat_timer = 0;
     if (dir) {
-        search_move(dir);
+        rstick_step(dir);
         rrepeat_timer = g_timeout_add((unsigned)M.KEY_DELAY_MS, rrepeat, NULL);
     }
 }
@@ -181,6 +171,41 @@ static void set_rstick(Pad *p, int value)
     else if (v < 0.35f && v > -0.35f)
         p->rstick = 0;
     update_rstick();
+}
+
+static gboolean on_square_hold(void *unused)
+{
+    (void)unused;
+    sq_timer = 0;
+    sq_held_fired = true;
+    if (active && musicplayer_open())
+        musicplayer_toggle_cover_mode();
+    return G_SOURCE_REMOVE;
+}
+
+static void set_rstick_x(Pad *p, int value)
+{
+    if (!p->raxis[0].half)
+        return;
+    float v = (float)(value - p->raxis[0].mid) / p->raxis[0].half;
+    int prev = p->rstick_x;
+    if (v > 0.55f)
+        p->rstick_x = 1;
+    else if (v < -0.55f)
+        p->rstick_x = -1;
+    else if (v < 0.35f && v > -0.35f)
+        p->rstick_x = 0;
+    if (p->rstick_x != 0 && p->rstick_x != prev && active && !page_open() &&
+        !g_strcmp0(ui_category_key(), "cat:music")) {
+        const char *sel = ui_selected_key();
+        if (!g_strcmp0(sel, "nowplaying")) {
+            app.hints = p->hints;
+            nowplaying_skip(p->rstick_x);
+        } else if (!g_strcmp0(sel, "local-nowplaying")) {
+            app.hints = p->hints;
+            musicplayer_skip(p->rstick_x);
+        }
+    }
 }
 
 static void pad_event(Pad *p, const struct input_event *e)
@@ -200,6 +225,14 @@ static void pad_event(Pad *p, const struct input_event *e)
         return;
     if (e->code >= BTN_DPAD_UP && e->code <= BTN_DPAD_RIGHT)
         p->dpad[e->code - BTN_DPAD_UP] = e->value;
+    if (e->code == p->square && !e->value && sq_timer) {
+        g_source_remove(sq_timer);
+        sq_timer = 0;
+        if (active && !sq_held_fired)
+            scene_button(B_SQUARE, false);
+        sq_held_fired = false;
+        return;
+    }
     if (!active || !e->value)
         return;
     app.hints = p->hints;
@@ -209,8 +242,16 @@ static void pad_event(Pad *p, const struct input_event *e)
         scene_button(B_CIRCLE, false);
     else if (e->code == p->triangle)
         scene_button(B_TRIANGLE, false);
-    else if (e->code == p->square)
-        scene_button(B_SQUARE, false);
+    else if (e->code == p->square) {
+        if (musicplayer_open()) {
+            if (sq_timer)
+                g_source_remove(sq_timer);
+            sq_held_fired = false;
+            sq_timer = g_timeout_add(550, on_square_hold, NULL);
+        } else {
+            scene_button(B_SQUARE, false);
+        }
+    }
     else if (e->code == BTN_START)
         scene_button(B_START, false);
     else if (e->code == BTN_TL)

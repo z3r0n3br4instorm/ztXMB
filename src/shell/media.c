@@ -1,4 +1,5 @@
 #include "media.h"
+#include "musicplayer.h"
 #include "app.h"
 #include "apps.h"
 #include "drives.h"
@@ -20,7 +21,7 @@
 #define VIDEO_PROGRAM "mpv"
 #endif
 
-typedef struct { char *name, *path; bool dir; gint64 mtime; guint64 size; } Entry;
+typedef struct { char *name, *path, *duration, *art_path; bool dir; gint64 mtime; guint64 size; } Entry;
 
 typedef struct {
     MediaKind kind;
@@ -112,7 +113,58 @@ static void entry_free(void *p)
     Entry *e = p;
     g_free(e->name);
     g_free(e->path);
+    g_free(e->duration);
+    g_free(e->art_path);
     g_free(e);
+}
+
+static char *format_duration_ps3(double sec)
+{
+    if (sec <= 0.0)
+        return NULL;
+    int total = (int)(sec + 0.5);
+    int h = total / 3600;
+    int m = (total % 3600) / 60;
+    int s = total % 60;
+    if (h > 0)
+        return g_strdup_printf("%d'%02d'%02d\"", h, m, s);
+    return g_strdup_printf("%d'%02d\"", m, s);
+}
+
+static char *probe_duration(const char *path, gint64 mtime)
+{
+    static GMutex lock;
+    static GHashTable *cache;
+    char *ckey = g_strdup_printf("%s:%" G_GINT64_FORMAT, path, mtime);
+    g_mutex_lock(&lock);
+    if (!cache)
+        cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    const char *hit = g_hash_table_lookup(cache, ckey);
+    if (hit) {
+        char *res = *hit ? g_strdup(hit) : NULL;
+        g_mutex_unlock(&lock);
+        g_free(ckey);
+        return res;
+    }
+    g_mutex_unlock(&lock);
+
+    char *argv[] = {"ffprobe", "-v", "error", "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1", (char *)path, NULL};
+    char *out = NULL;
+    char *formatted = NULL;
+    int status = 0;
+    if (g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL,
+                     NULL, NULL, &out, NULL, &status, NULL) &&
+        status == 0 && out && *out) {
+        double sec = g_ascii_strtod(g_strstrip(out), NULL);
+        formatted = format_duration_ps3(sec);
+    }
+    g_free(out);
+
+    g_mutex_lock(&lock);
+    g_hash_table_insert(cache, ckey, g_strdup(formatted ? formatted : ""));
+    g_mutex_unlock(&lock);
+    return formatted;
 }
 
 typedef struct { MediaKind kind; char *path; unsigned serial; bool more; GPtrArray *out; } Read;
@@ -143,7 +195,9 @@ static void read_work(void *p)
             continue;
         }
         Entry *e = g_new0(Entry, 1);
-        *e = (Entry){media_name(n), path, dir, st.st_mtime, st.st_size};
+        char *dur = (r->kind == MEDIA_MUSIC && !dir) ? probe_duration(path, st.st_mtime) : NULL;
+        char *art = (r->kind == MEDIA_MUSIC && !dir) ? musicplayer_art_for(path) : NULL;
+        *e = (Entry){media_name(n), path, dur, art, dir, st.st_mtime, st.st_size};
         g_ptr_array_add(r->out, e);
     }
     g_dir_close(d);
@@ -240,10 +294,27 @@ void media_open(const char *path, int kind)
 
 static void act_file(Item *it)
 {
-    if (it->num == MEDIA_GAME)
+    if (it->num == MEDIA_GAME) {
         games_ask_add(it->arg, 0);
-    else
+    } else if (it->num == MEDIA_MUSIC) {
+        const Level *l = ui_level();
+        GPtrArray *list = g_ptr_array_new_with_free_func(g_free);
+        int start_idx = 0;
+        if (l && l->items) {
+            for (unsigned i = 0; i < l->items->len; i++) {
+                const Item *o = l->items->pdata[i];
+                if (o->num == MEDIA_MUSIC && !o->submenu && o->arg && *o->arg) {
+                    if (!g_strcmp0(o->arg, it->arg))
+                        start_idx = (int)list->len;
+                    g_ptr_array_add(list, g_strdup(o->arg));
+                }
+            }
+        }
+        musicplayer_play(it->arg, (char **)list->pdata, (int)list->len, start_idx);
+        g_ptr_array_free(list, TRUE);
+    } else {
         media_open(it->arg, it->num);
+    }
 }
 
 static void act_pick(Item *it)
@@ -335,8 +406,9 @@ static void add_entries(Level *l, MediaKind k, const char *path, bool pick)
         const Entry *e = d->entries->pdata[i];
         if (k >= MEDIA_FILES && files_is_source(k, e->path))
             continue;
-        char *when = format_time(e->mtime);
-        Item *it = ui_item(l, e->path, e->name, when);
+        char *when = (k == MEDIA_MUSIC && !e->dir) ? NULL : format_time(e->mtime);
+        const char *sub = (k == MEDIA_MUSIC && !e->dir) ? (e->duration ? e->duration : "") : when;
+        Item *it = ui_item(l, e->path, e->name, sub);
         g_free(when);
         it->arg = g_strdup(e->path);
         it->num = k;
@@ -349,6 +421,8 @@ static void add_entries(Level *l, MediaKind k, const char *path, bool pick)
             item_icon(it, IMG_PHOTO, e->path, file_icon[k]);
         else if (k == MEDIA_VIDEO)
             item_icon(it, IMG_VIDEO, e->path, file_icon[k]);
+        else if (k == MEDIA_MUSIC && e->art_path)
+            item_icon(it, IMG_PHOTO, e->art_path, file_icon[k]);
         else
             item_icon(it, IMG_BUILTIN, file_icon[k], NULL);
         if (k >= MEDIA_FILES) {
@@ -357,8 +431,11 @@ static void add_entries(Level *l, MediaKind k, const char *path, bool pick)
         }
         /* Titles are shown without the extension, as the XMB does. */
         char *dot = e->dir || k == MEDIA_GAME ? NULL : strrchr(it->title, '.');
-        if (dot && dot != it->title)
+        if (dot && dot != it->title) {
+            if (k == MEDIA_MUSIC && dot[1] && strlen(dot + 1) <= 6)
+                it->value = g_ascii_strup(dot + 1, -1);
             *dot = 0;
+        }
     }
     if (d->more && k >= MEDIA_FILES)
         ui_note(l, "There are more files. They cannot be shown.");

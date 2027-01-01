@@ -245,9 +245,8 @@ void notify_cards_draw(int w, int h, float s, float alpha)
             IconRef ref = {IMG_PHOTO, c->art_path, c->fallback ? c->fallback : "file-music", false};
             image_draw(&ref, ax + art_sz * 0.5f, ay + art_sz * 0.5f, art_sz, WHITE(alpha), 0);
         } else {
-            gfx_rect(ax, ay, art_sz, art_sz, WHITE(0.10f * alpha));
             image_draw_builtin(c->fallback ? c->fallback : "file-music",
-                               ax + art_sz * 0.5f, ay + art_sz * 0.5f, art_sz * 0.55f, WHITE(0.8f * alpha), 0);
+                               ax + art_sz * 0.5f, ay + art_sz * 0.5f, art_sz, WHITE(alpha), 0);
         }
 
         float tx = ax + art_sz + S(14);

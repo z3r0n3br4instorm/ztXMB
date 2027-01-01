@@ -1,4 +1,5 @@
 #include "notify.h"
+#include "musicplayer.h"
 #include "boot.h"
 #include "gameboot.h"
 #include "pages.h"
@@ -543,6 +544,10 @@ void ui_button(Button b, bool repeat)
     if (b == B_SPACE) {
         const Item *on = ui.dlg.open || ui.panel.open || page_open() ? NULL : ui_selected();
         b = on && on->options ? B_TRIANGLE : on && on->square ? B_SQUARE : B_CROSS;
+    }
+    if (musicplayer_open()) {
+        musicplayer_button(b, repeat);
+        return;
     }
     if (ui.launching) {
         if (b == B_CIRCLE && !repeat && !gameboot_locked()) /* stop waiting; the app is not killed */

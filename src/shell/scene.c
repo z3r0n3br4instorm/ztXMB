@@ -9,6 +9,7 @@
 #include "games.h"
 #include "gamepad.h"
 #include "media.h"
+#include "musicplayer.h"
 #include "metrics.h"
 #include "notify.h"
 #include "nowplaying.h"
@@ -40,7 +41,19 @@ static void add_media(Level *l, MediaKind k)
 }
 
 static void photo_populate(Level *l) { add_media(l, MEDIA_PHOTO); apps_add_folder(l, COL_PHOTO); }
-static void music_populate(Level *l) { nowplaying_add_items(l); add_media(l, MEDIA_MUSIC); apps_add_folder(l, COL_MUSIC); }
+static void music_populate(Level *l)
+{
+    /* Whichever player is actively playing takes priority over a paused one. */
+    if (nowplaying_is_playing() && !musicplayer_is_playing()) {
+        nowplaying_add_items(l);
+        musicplayer_add_items(l);
+    } else {
+        musicplayer_add_items(l);
+        nowplaying_add_items(l);
+    }
+    add_media(l, MEDIA_MUSIC);
+    apps_add_folder(l, COL_MUSIC);
+}
 static void video_populate(Level *l) { add_media(l, MEDIA_VIDEO); apps_add_folder(l, COL_VIDEO); }
 
 static void net_populate(Level *l)
@@ -59,6 +72,7 @@ static gboolean every_second(void *unused)
         status_poll();
     if (app.mode != MODE_HIDDEN)
         nowplaying_tick();
+    musicplayer_tick();
     power_tick();
     return G_SOURCE_CONTINUE;
 }
@@ -86,9 +100,14 @@ static void look_at(WaveLook *k, int w, int h)
     }
     if (theme.background == BG_PICTURE)
         k->picture = image_wallpaper(theme.picture, MAX(w, h));
-    bool auto_on = theme.visualizer_auto && nowplaying_is_playing();
-    k->earth = theme.background == BG_EARTH || (auto_on && theme.visualizer_auto_earth);
-    k->canyon = !k->earth && (theme.background == BG_CANYON || (auto_on && !theme.visualizer_auto_earth));
+    bool auto_on = theme.visualizer_auto && (nowplaying_is_playing() || musicplayer_is_playing());
+    if (musicplayer_open()) {
+        k->earth = musicplayer_wants_earth();
+        k->canyon = musicplayer_wants_canyon();
+    } else {
+        k->earth = theme.background == BG_EARTH || (auto_on && theme.visualizer_auto_earth);
+        k->canyon = !k->earth && (theme.background == BG_CANYON || (auto_on && !theme.visualizer_auto_earth));
+    }
 }
 
 bool scene_init(bool boot)
@@ -121,6 +140,7 @@ bool scene_init(bool boot)
     boot_init(boot);
     drives_init();
     notify_init();
+    musicplayer_init();
     nowplaying_init();
     update_init();
     setup_init();

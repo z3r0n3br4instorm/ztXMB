@@ -4,6 +4,8 @@
 #include "games.h"
 #include "gamescan.h"
 #include "icons.h"
+#include "media.h"
+#include "musicplayer.h"
 #include "notify.h"
 #include "pages.h"
 #include "status.h"
@@ -11,6 +13,7 @@
 #include "ui_draw.h"
 #include "util.h"
 #include "wave.h"
+#include <cairo.h>
 #include <math.h>
 #include <string.h>
 
@@ -266,6 +269,58 @@ static float row_y(float rel, const Column *c)
     return rel < 0 ? -y : y;
 }
 
+static const Tex *badge_plate_tex(int bw, int bh)
+{
+    typedef struct { Tex tex; int w, h; } BadgePlate;
+    static GHashTable *cache;
+    if (!cache)
+        cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    char *key = g_strdup_printf("%dx%d", bw, bh);
+    BadgePlate *p = g_hash_table_lookup(cache, key);
+    if (p) {
+        g_free(key);
+        return &p->tex;
+    }
+    p = g_new0(BadgePlate, 1);
+    p->w = bw;
+    p->h = bh;
+
+    cairo_surface_t *cs = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bw, bh);
+    cairo_t *cr = cairo_create(cs);
+    /* Chunky glossy silver-glass pill matching the PS3 codec badge. */
+    double r = bh * 0.22;
+    double x0 = 0.5, y0 = 0.5, w = bw - 1.0, h = bh - 1.0;
+
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x0 + w - r, y0 + r, r, -M_PI_2, 0);
+    cairo_arc(cr, x0 + w - r, y0 + h - r, r, 0, M_PI_2);
+    cairo_arc(cr, x0 + r, y0 + h - r, r, M_PI_2, M_PI);
+    cairo_arc(cr, x0 + r, y0 + r, r, M_PI, 3 * M_PI_2);
+    cairo_close_path(cr);
+
+    cairo_pattern_t *g = cairo_pattern_create_linear(0, y0, 0, y0 + h);
+    cairo_pattern_add_color_stop_rgba(g, 0.00, 0.78, 0.80, 0.82, 1.0);
+    cairo_pattern_add_color_stop_rgba(g, 0.22, 0.54, 0.56, 0.58, 1.0);
+    cairo_pattern_add_color_stop_rgba(g, 0.55, 0.42, 0.44, 0.46, 1.0);
+    cairo_pattern_add_color_stop_rgba(g, 0.85, 0.52, 0.54, 0.56, 1.0);
+    cairo_pattern_add_color_stop_rgba(g, 1.00, 0.68, 0.70, 0.72, 1.0);
+    cairo_set_source(cr, g);
+    cairo_fill_preserve(cr);
+    cairo_pattern_destroy(g);
+
+    cairo_set_line_width(cr, 1.0);
+    cairo_set_source_rgba(cr, 0.90, 0.92, 0.94, 0.55);
+    cairo_stroke(cr);
+
+    cairo_destroy(cr);
+    cairo_surface_flush(cs);
+    p->tex = gfx_upload(cairo_image_surface_get_data(cs), bw, bh,
+                        cairo_image_surface_get_stride(cs), false);
+    cairo_surface_destroy(cs);
+    g_hash_table_insert(cache, key, p);
+    return &p->tex;
+}
+
 static void draw_row(const Item *it, int i, float rel, const Column *c)
 {
     float sel = clamp01(1 - fabsf(rel)), side = 1 - sel;
@@ -332,7 +387,19 @@ static void draw_row(const Item *it, int i, float rel, const Column *c)
     }
     if (it->value) {
         px = PX(PX_VALUE);
-        text_draw(it->value, px, vx, draw_middle(y + PX(ITEM_VALUE_BASE), px), end - vx, ALIGN_LEFT, WHITE(ta));
+        float vy = draw_middle(y + PX(ITEM_VALUE_BASE), px);
+        if (it->num == MEDIA_MUSIC && !it->submenu) {
+            float bh = roundf(S(24));
+            float bw = roundf(bh * (110.0f / 28.0f));
+            float bpx = S(16);
+            float by = roundf(vy - bh * 0.5f);
+            float bx = roundf(vx);
+            const Tex *plate = badge_plate_tex((int)bw, (int)bh);
+            gfx_tex(plate, bx, by, bw, bh, WHITE(ta));
+            text_draw_badge(it->value, bpx, bx + bw * 0.5f, vy, ALIGN_CENTER, WHITE(0.98f * ta));
+        } else {
+            text_draw(it->value, px, vx, vy, end - vx, ALIGN_LEFT, WHITE(ta));
+        }
     }
 }
 
@@ -670,7 +737,9 @@ void ui_draw(int w, int h, float alpha)
     g_date_time_unref(now);
 
     float a = alpha * ui.visible.x;
-    if (a > 0.004f) {
+    if (musicplayer_open() && a > 0.004f) {
+        musicplayer_draw(W, H, s, a);
+    } else if (a > 0.004f) {
         float dialog = 1 - smooth01(ui.dlg.show.x), behind = dialog * (1 - page_covers());
         if (ui.launching)
             behind *= 1 - smooth01((float)(app.now - ui.launched_at) / M.LAUNCH_FADE_S);

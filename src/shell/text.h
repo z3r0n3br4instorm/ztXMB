@@ -23,5 +23,8 @@ float text_draw(const char *s, float px, float x, float y, float max_w, Align al
 /* The same, drawn at another scale (for motion) and with a glow around it. */
 float text_draw_ex(const char *s, float px, float scale, float x, float y, float max_w,
                    Align align, Color c, float glow);
+/* New Rodin (for format badges like AAC / MP3 / FLAC / WAV). */
+const Text *text_get_badge(const char *s, float px);
+float text_draw_badge(const char *s, float px, float x, float y, Align align, Color c);
 void text_collect(double now); /* once per frame: drop unused textures */
 #endif
